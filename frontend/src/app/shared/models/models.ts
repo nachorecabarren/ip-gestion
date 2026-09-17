@@ -27,7 +27,7 @@ export interface Payment { method: PaymentMethod; currency: Currency; amount: nu
 export interface DashboardKpis {
   facturacionPeriodo: number; margenBruto: number; gananciaNeta: number;
   cantidadVentas: number; stockDisponible: number; reservasActivas: number;
-  gastosClosers: number; gastosOperativos: number; regalosAccesorios: number;
+  gastosOperativos: number; regalosAccesorios: number;
   ventasConCanje: number; porcentajeCanje: number; periodo: string;
 }
 

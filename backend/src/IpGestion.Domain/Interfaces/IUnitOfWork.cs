@@ -34,7 +34,6 @@ public interface IUnitOfWork : IAsyncDisposable
     IRepository<PriceList> PriceLists { get; }
     IRepository<RetentionRule> RetentionRules { get; }
     IRepository<CalendarEvent> CalendarEvents { get; }
-    IRepository<SaleCloserCommission> Commissions { get; }
     IRepository<ObjectionResponse> Objections { get; }
     IRepository<Competitor> Competitors { get; }
     IRepository<TradeInBaseValuation> TradeInValuations { get; }

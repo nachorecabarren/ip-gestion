@@ -48,7 +48,6 @@ public class UnitOfWork(AppDbContext db) : IUnitOfWork
     public IRepository<PriceList> PriceLists => new Repository<PriceList>(_db);
     public IRepository<RetentionRule> RetentionRules => new Repository<RetentionRule>(_db);
     public IRepository<CalendarEvent> CalendarEvents => new Repository<CalendarEvent>(_db);
-    public IRepository<SaleCloserCommission> Commissions => new Repository<SaleCloserCommission>(_db);
     public IRepository<ObjectionResponse> Objections => new Repository<ObjectionResponse>(_db);
     public IRepository<Competitor> Competitors => new Repository<Competitor>(_db);
     public IRepository<TradeInBaseValuation> TradeInValuations => new Repository<TradeInBaseValuation>(_db);

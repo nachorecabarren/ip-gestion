@@ -33,7 +33,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<PriceListItem> PriceListItems => Set<PriceListItem>();
     public DbSet<RetentionRule> RetentionRules => Set<RetentionRule>();
     public DbSet<CalendarEvent> CalendarEvents => Set<CalendarEvent>();
-    public DbSet<SaleCloserCommission> SaleCloserCommissions => Set<SaleCloserCommission>();
     public DbSet<ObjectionResponse> ObjectionResponses => Set<ObjectionResponse>();
     public DbSet<Competitor> Competitors => Set<Competitor>();
     public DbSet<CompetitorPrice> CompetitorPrices => Set<CompetitorPrice>();
@@ -59,7 +58,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             .HasColumnType("jsonb");
 
         b.Entity<Sale>()
-            .Property(e => e.CloserIds)
+            .Property(e => e.SoldByUserIds)
             .HasConversion(
                 v => System.Text.Json.JsonSerializer.Serialize(v, (System.Text.Json.JsonSerializerOptions?)null),
                 v => System.Text.Json.JsonSerializer.Deserialize<List<Guid>>(v, (System.Text.Json.JsonSerializerOptions?)null) ?? new()

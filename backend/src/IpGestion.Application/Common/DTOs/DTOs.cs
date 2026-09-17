@@ -20,7 +20,6 @@ public record DashboardKpisDto(
     int CantidadVentas,
     int StockDisponible,
     int ReservasActivas,
-    decimal GastosClosers,
     decimal GastosOperativos,
     decimal RegalosAccesorios,
     int VentasConCanje,
@@ -180,7 +179,7 @@ public record CreateSaleDto(
     string? Notes,
     List<CreateSaleItemDto> Items,
     List<PaymentDto> Payments,
-    List<Guid> CloserIds,
+    List<Guid> SoldByUserIds,
     TradeInDto? TradeIn,
     string? InvoiceEmail = null,
     bool SendInvoiceEmail = false

@@ -13,9 +13,6 @@ public class Tenant : BaseEntity
     public int ServiceAlertDays { get; set; } = 15;
     public string? WarrantyPolicyText { get; set; }
     public int UsedWarrantyDays { get; set; } = 30;
-    public bool CloserCommissionEnabled { get; set; }
-    public CommissionType CloserCommissionType { get; set; }
-    public decimal CloserCommissionValue { get; set; }
     public bool WholesalePriceEnabled { get; set; }
     public bool ArsTrCommissionEnabled { get; set; }
     public decimal ArsTrCommissionPercentage { get; set; }
@@ -38,7 +35,6 @@ public class TenantUser : TenantEntity
     public string InvitedEmail { get; set; } = string.Empty;
     public UserRole Role { get; set; } = UserRole.EMPLOYEE;
     public List<string> AllowedModules { get; set; } = [];
-    public bool IsCloser { get; set; }
     public bool IsActive { get; set; } = true;
 
     public Tenant Tenant { get; set; } = null!;
@@ -165,13 +161,12 @@ public class Sale : TenantEntity
     public int WarrantyDays { get; set; }
     public SaleStatus Status { get; set; } = SaleStatus.COMPLETED;
     public string? Notes { get; set; }
-    public List<Guid> CloserIds { get; set; } = [];
+    public List<Guid> SoldByUserIds { get; set; } = [];
     public DateTime SaleDate { get; set; } = DateTime.UtcNow;
 
     public Entity? Entity { get; set; }
     public ICollection<SaleItem> Items { get; set; } = [];
     public ICollection<TransactionPayment> Payments { get; set; } = [];
-    public ICollection<SaleCloserCommission> Commissions { get; set; } = [];
     public TradeIn? TradeIn { get; set; }
 }
 
@@ -257,6 +252,7 @@ public class Reservation : TenantEntity
     public DateTime PickupDate { get; set; }
     public ReservationStatus Status { get; set; } = ReservationStatus.ACTIVE;
     public decimal DepositAmountUsd { get; set; }
+    public PaymentMethod? DepositMethod { get; set; }
     public decimal AgreedPriceUsd { get; set; }
     public string? Notes { get; set; }
 
@@ -449,18 +445,6 @@ public class CalendarEvent : TenantEntity
     public DateTime StartTime { get; set; }
     public DateTime EndTime { get; set; }
     public string Type { get; set; } = "MEETING";
-}
-
-// ─── SALE CLOSER COMMISSION ────────────────────────────────
-public class SaleCloserCommission : TenantEntity
-{
-    public Guid CloserUserId { get; set; }
-    public Guid SaleId { get; set; }
-    public decimal AmountUsd { get; set; }
-    public string PeriodMonth { get; set; } = string.Empty;
-    public CommissionStatus Status { get; set; } = CommissionStatus.PENDING;
-
-    public Sale Sale { get; set; } = null!;
 }
 
 // ─── OBJECTION RESPONSE ────────────────────────────────────

@@ -15,8 +15,7 @@ public static class SeedData
         // Tenant
         var tenant = new Tenant {
             Id = TenantId, Name = "iP Argentina", City = "Buenos Aires", Country = "AR",
-            Plan = TenantPlan.PRO, WholesalePriceEnabled = true, CloserCommissionEnabled = true,
-            CloserCommissionType = CommissionType.FIXED, CloserCommissionValue = 10
+            Plan = TenantPlan.PRO, WholesalePriceEnabled = true
         };
         db.Tenants.Add(tenant);
 

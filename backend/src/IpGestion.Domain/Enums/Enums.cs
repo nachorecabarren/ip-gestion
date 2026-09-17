@@ -16,8 +16,6 @@ public enum ServiceJobStatus { OPEN, IN_REPAIR, READY_FOR_DELIVERY, DELIVERED, C
 public enum PaymentMethod { USD_CASH, USDT, ARS_CASH, ARS_TR, MERCADOPAGO }
 public enum Currency { USD, ARS }
 public enum CashMovementType { INCOME, EXPENSE, SALE, PURCHASE }
-public enum CommissionType { FIXED, PERCENTAGE, RANGE }
-public enum CommissionStatus { PENDING, PAID }
 public enum SubscriptionStatus { ACTIVE, SUSPENDED, INCOMPLETE, CANCELLED }
 public enum ImportOrderStatus { PENDING, IN_TRANSIT, RECEIVED, CANCELLED }
 public enum ItemKind { EQUIPMENT, ACCESSORY }

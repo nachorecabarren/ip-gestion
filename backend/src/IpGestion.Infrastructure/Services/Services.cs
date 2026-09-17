@@ -57,10 +57,6 @@ public class DashboardService(AppDbContext db) : IDashboardService
         var ventasConCanje = sales.Count(s => s.TradeIn != null);
         var porcentajeCanje = sales.Count > 0 ? Math.Round(100m * ventasConCanje / sales.Count, 1) : 0m;
 
-        var gastoClosers = await db.SaleCloserCommissions
-            .Where(c => c.TenantId == tenantId && c.Sale.SaleDate >= from)
-            .SumAsync(c => c.AmountUsd, ct);
-
         var gastoOp = await db.CashMovements
             .Where(m => m.TenantId == tenantId && m.Type == CashMovementType.EXPENSE && m.CreatedAt >= from)
             .SumAsync(m => m.AmountUsd, ct);
@@ -72,8 +68,8 @@ public class DashboardService(AppDbContext db) : IDashboardService
             .CountAsync(r => r.TenantId == tenantId && r.Status == ReservationStatus.ACTIVE, ct);
 
         return new DashboardKpisDto(
-            facturacion, margen, margen - gastoClosers - gastoOp,
-            sales.Count, stock, reservas, gastoClosers, gastoOp, 0,
+            facturacion, margen, margen - gastoOp,
+            sales.Count, stock, reservas, gastoOp, 0,
             ventasConCanje, porcentajeCanje, periodo
         );
     }
@@ -354,7 +350,7 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
         var sales = await q.OrderByDescending(s => s.SaleDate)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
 
-        var userNames = await ResolveCloserNames(tenantId, sales, ct);
+        var userNames = await ResolveSoldByNames(tenantId, sales, ct);
         return new PagedResult<SaleDto>(sales.Select(s => MapSale(s, userNames)), total, page, pageSize);
     }
 
@@ -365,13 +361,13 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
             .Include(x => x.Payments).Include(x => x.Entity).Include(x => x.TradeIn)
             .FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
         if (s == null) return null;
-        var userNames = await ResolveCloserNames(tenantId, [s], ct);
+        var userNames = await ResolveSoldByNames(tenantId, [s], ct);
         return MapSale(s, userNames);
     }
 
-    private async Task<Dictionary<Guid, string>> ResolveCloserNames(Guid tenantId, IEnumerable<Domain.Entities.Sale> sales, CancellationToken ct)
+    private async Task<Dictionary<Guid, string>> ResolveSoldByNames(Guid tenantId, IEnumerable<Domain.Entities.Sale> sales, CancellationToken ct)
     {
-        var allIds = sales.SelectMany(s => s.CloserIds).Distinct().ToList();
+        var allIds = sales.SelectMany(s => s.SoldByUserIds).Distinct().ToList();
         if (allIds.Count == 0) return [];
         return await db.TenantUsers
             .Where(u => u.TenantId == tenantId && allIds.Contains(u.Id))
@@ -394,7 +390,7 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
             TotalUsd = dto.TotalUsd,
             WarrantyDays = dto.WarrantyDays,
             Notes = dto.Notes,
-            CloserIds = dto.CloserIds,
+            SoldByUserIds = dto.SoldByUserIds,
             SaleDate = DateUtils.NormalizeToUtc(dto.SaleDate),
             Status = SaleStatus.COMPLETED
         };
@@ -604,15 +600,6 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
             }
         }
 
-        // ─── Anular comisiones de closers ─────────────────────────
-        var comisiones = await db.SaleCloserCommissions
-            .Where(c => c.TenantId == tenantId && c.SaleId == sale.Id && c.Status == CommissionStatus.PENDING)
-            .ToListAsync(ct);
-
-        foreach (var com in comisiones)
-            com.Status = CommissionStatus.PAID; // marcar como "anulada" reutilizando PAID
-                                                // en producción agregar CommissionStatus.VOIDED
-
         await db.SaveChangesAsync(ct);
     }
 
@@ -620,7 +607,7 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
     private static SaleDto MapSale(Domain.Entities.Sale s, Dictionary<Guid, string> userNames)
     {
         var costo = s.Items.Where(i => i.StockItem != null).Sum(i => i.StockItem!.CostUsd * i.Quantity);
-        var soldBy = s.CloserIds.Count > 0 && userNames.TryGetValue(s.CloserIds[0], out var name) ? name : null;
+        var soldBy = s.SoldByUserIds.Count > 0 && userNames.TryGetValue(s.SoldByUserIds[0], out var name) ? name : null;
         return new SaleDto(s.Id,
             s.Entity?.Name ?? s.RetailClientName, s.Entity?.Phone ?? s.RetailClientPhone,
             s.SaleCategory, s.Origin, s.TotalUsd, s.TotalUsd - costo, s.WarrantyDays, s.Status, s.Notes, s.SaleDate,
@@ -964,6 +951,7 @@ public class ReservationService(AppDbContext db, IEmailService emailService) : I
             PickupDate = DateUtils.NormalizeToUtc(dto.PickupDate),
             AgreedPriceUsd = dto.AgreedPriceUsd,
             DepositAmountUsd = dto.DepositAmountUsd,
+            DepositMethod = dto.DepositMethod,
             Notes = dto.Notes,
             Status = ReservationStatus.ACTIVE
         };
@@ -973,6 +961,33 @@ public class ReservationService(AppDbContext db, IEmailService emailService) : I
             if (si != null) si.Status = StockStatus.RESERVED;
         }
         db.Reservations.Add(res);
+
+        // La seña es plata real que entra a la caja en el momento de la reserva —
+        // sin esto quedaba solo como dato del formulario y nunca se veía en Cajas.
+        if (dto.DepositAmountUsd > 0 && dto.DepositMethod.HasValue)
+        {
+            var defaultCaja = await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsDefault && c.IsActive, ct)
+                ?? await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsActive, ct);
+            if (defaultCaja != null)
+            {
+                var clientLabel = dto.RetailClientName ?? "Reserva";
+                db.CashMovements.Add(new Domain.Entities.CashMovement
+                {
+                    TenantId = tenantId,
+                    CajaId = defaultCaja.Id,
+                    Type = CashMovementType.INCOME,
+                    Method = dto.DepositMethod.Value,
+                    Currency = Currency.USD,
+                    Amount = dto.DepositAmountUsd,
+                    ExchangeRateUsd = 1,
+                    AmountUsd = dto.DepositAmountUsd,
+                    ReferenceId = res.Id,
+                    ReferenceType = "RESERVATION_DEPOSIT",
+                    Detail = $"Seña de reserva — {clientLabel}"
+                });
+            }
+        }
+
         await db.SaveChangesAsync(ct);
         return (await GetByIdAsync(tenantId, res.Id, ct))!;
     }
@@ -1232,6 +1247,32 @@ public class ServiceTechService(AppDbContext db, IEmailService emailService) : I
             Status = ServiceJobStatus.OPEN
         };
         db.ServiceClientJobs.Add(job);
+
+        // La seña del service es plata real que entra a la caja al recibir el equipo —
+        // sin esto quedaba solo como dato de la orden y nunca se veía en Cajas.
+        if (dto.DepositAmount > 0 && dto.DepositMethod.HasValue)
+        {
+            var defaultCaja = await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsDefault && c.IsActive, ct)
+                ?? await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsActive, ct);
+            if (defaultCaja != null)
+            {
+                db.CashMovements.Add(new Domain.Entities.CashMovement
+                {
+                    TenantId = tenantId,
+                    CajaId = defaultCaja.Id,
+                    Type = CashMovementType.INCOME,
+                    Method = dto.DepositMethod.Value,
+                    Currency = Currency.USD,
+                    Amount = dto.DepositAmount,
+                    ExchangeRateUsd = 1,
+                    AmountUsd = dto.DepositAmount,
+                    ReferenceId = job.Id,
+                    ReferenceType = "SERVICE_DEPOSIT",
+                    Detail = $"Seña de servicio técnico — {job.SvCode} {dto.RetailClientName}"
+                });
+            }
+        }
+
         await db.SaveChangesAsync(ct);
         return (await GetClientJobByIdAsync(tenantId, job.Id, ct))!;
     }
@@ -1307,6 +1348,34 @@ public class CuentasCorrientesService(AppDbContext db) : ICuentasCorrientesServi
         if (bal == null) throw new NotFoundException(nameof(Domain.Entities.EntityBalance), dto.EntityId);
         bal.BalanceUsd += dto.AmountUsd;
         bal.UpdatedAt = DateTime.UtcNow;
+
+        // La plata que entra/sale por esta pantalla es tan real como la de una venta o
+        // compra — sin esto, cobrar/pagar una cuenta corriente actualiza el saldo pero
+        // la plata "desaparece": nunca queda un movimiento en Cajas.
+        var entity = await db.Entities.FirstOrDefaultAsync(e => e.TenantId == tenantId && e.Id == dto.EntityId, ct);
+        var defaultCaja = await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsDefault && c.IsActive, ct)
+            ?? await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsActive, ct);
+        if (defaultCaja != null)
+        {
+            var amountUsd = Math.Abs(dto.AmountUsd);
+            var amount = dto.Currency == Currency.USD ? amountUsd : amountUsd * dto.ExchangeRateUsd;
+            db.CashMovements.Add(new Domain.Entities.CashMovement
+            {
+                TenantId = tenantId,
+                CajaId = defaultCaja.Id,
+                // Saldo bajaba (< 0) al ajustarlo con dto.AmountUsd < 0 significa que cobramos → entra plata.
+                Type = dto.AmountUsd < 0 ? CashMovementType.INCOME : CashMovementType.EXPENSE,
+                Method = dto.Method,
+                Currency = dto.Currency,
+                Amount = amount,
+                ExchangeRateUsd = dto.ExchangeRateUsd,
+                AmountUsd = amountUsd,
+                ReferenceId = dto.EntityId,
+                ReferenceType = "DEBT_PAYMENT",
+                Detail = $"{(dto.AmountUsd < 0 ? "Cobro" : "Pago")} cuenta corriente — {entity?.Name ?? "Cuenta"}{(string.IsNullOrWhiteSpace(dto.Notes) ? "" : $" ({dto.Notes})")}"
+            });
+        }
+
         await db.SaveChangesAsync(ct);
     }
 }

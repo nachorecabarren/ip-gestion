@@ -202,7 +202,9 @@ export class ReservasComponent implements OnInit {
       payments: this.fb.array([]),
     });
     this.addConvertPayment();
-    this.convertPayments.at(0).patchValue({ amount: r.agreedPriceUsd });
+    // La seña ya quedó registrada en Cajas al crear la reserva — acá solo se cobra el saldo restante.
+    const remaining = Math.max(0, r.agreedPriceUsd - (r.depositAmountUsd || 0));
+    this.convertPayments.at(0).patchValue({ amount: remaining });
     this.showConvertModal.set(true);
   }
 
@@ -233,7 +235,7 @@ export class ReservasComponent implements OnInit {
       notes: null,
       items: [{ type: 'EQUIPMENT', stockItemId: r.stockItemId, stockBulkId: null, quantity: 1, priceUsd: r.agreedPriceUsd }],
       payments: v.payments,
-      closerIds: [],
+      soldByUserIds: [],
       tradeIn: null,
     };
     this.api.convertReservationToSale(r.id, dto).subscribe({

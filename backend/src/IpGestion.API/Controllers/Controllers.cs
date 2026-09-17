@@ -162,10 +162,10 @@ public class VentasController(ISaleService svc, IAuditService audit) : TenantBas
     public async Task<IActionResult> Create([FromBody] CreateSaleDto dto, CancellationToken ct = default)
     {
         // Always include the current user so the sale shows who finalized it
-        var closerIds = dto.CloserIds.Contains(CurrentUserId)
-            ? dto.CloserIds
-            : [.. dto.CloserIds, CurrentUserId];
-        var result = await svc.CreateAsync(TenantId, dto with { CloserIds = closerIds }, ct);
+        var soldByUserIds = dto.SoldByUserIds.Contains(CurrentUserId)
+            ? dto.SoldByUserIds
+            : [.. dto.SoldByUserIds, CurrentUserId];
+        var result = await svc.CreateAsync(TenantId, dto with { SoldByUserIds = soldByUserIds }, ct);
         await audit.LogAsync(TenantId, CurrentUserId, CurrentUserName, "CREATE", "Sale", result.Id, $"Venta por u$d {result.TotalUsd}", ct);
         return CreatedAtAction(nameof(GetById), new { id = result.Id }, result);
     }
@@ -258,10 +258,10 @@ public class ReservasController(IReservationService svc, IAuditService audit) : 
     [HttpPost("{id}/convertir")]
     public async Task<IActionResult> ConvertToSale(Guid id, [FromBody] CreateSaleDto dto, CancellationToken ct = default)
     {
-        var closerIds = dto.CloserIds.Contains(CurrentUserId)
-            ? dto.CloserIds
-            : [.. dto.CloserIds, CurrentUserId];
-        var result = await svc.ConvertToSaleAsync(TenantId, id, dto with { CloserIds = closerIds }, ct);
+        var soldByUserIds = dto.SoldByUserIds.Contains(CurrentUserId)
+            ? dto.SoldByUserIds
+            : [.. dto.SoldByUserIds, CurrentUserId];
+        var result = await svc.ConvertToSaleAsync(TenantId, id, dto with { SoldByUserIds = soldByUserIds }, ct);
         await audit.LogAsync(TenantId, CurrentUserId, CurrentUserName, "CONVERT", "Reservation", id, $"Convertida a venta {result.Id}", ct);
         return Ok(result);
     }

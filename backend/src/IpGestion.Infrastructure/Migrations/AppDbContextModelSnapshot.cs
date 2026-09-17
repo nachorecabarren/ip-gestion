@@ -882,6 +882,9 @@ namespace IpGestion.Infrastructure.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("numeric(18,4)");
 
+                    b.Property<int?>("DepositMethod")
+                        .HasColumnType("integer");
+
                     b.Property<Guid?>("EntityId")
                         .HasColumnType("uuid");
 
@@ -971,10 +974,6 @@ namespace IpGestion.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<string>("CloserIds")
-                        .IsRequired()
-                        .HasColumnType("jsonb");
-
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1005,6 +1004,10 @@ namespace IpGestion.Infrastructure.Migrations
                     b.Property<DateTime>("SaleDate")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("SoldByUserIds")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
@@ -1028,45 +1031,6 @@ namespace IpGestion.Infrastructure.Migrations
                     b.HasIndex("TenantId", "SaleDate");
 
                     b.ToTable("Sales");
-                });
-
-            modelBuilder.Entity("IpGestion.Domain.Entities.SaleCloserCommission", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<decimal>("AmountUsd")
-                        .HasPrecision(18, 4)
-                        .HasColumnType("numeric(18,4)");
-
-                    b.Property<Guid>("CloserUserId")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("PeriodMonth")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<Guid>("SaleId")
-                        .HasColumnType("uuid");
-
-                    b.Property<int>("Status")
-                        .HasColumnType("integer");
-
-                    b.Property<Guid>("TenantId")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("SaleId");
-
-                    b.ToTable("SaleCloserCommissions");
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.SaleItem", b =>
@@ -1386,16 +1350,6 @@ namespace IpGestion.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<bool>("CloserCommissionEnabled")
-                        .HasColumnType("boolean");
-
-                    b.Property<int>("CloserCommissionType")
-                        .HasColumnType("integer");
-
-                    b.Property<decimal>("CloserCommissionValue")
-                        .HasPrecision(18, 4)
-                        .HasColumnType("numeric(18,4)");
-
                     b.Property<string>("Country")
                         .IsRequired()
                         .HasColumnType("text");
@@ -1502,9 +1456,6 @@ namespace IpGestion.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.Property<bool>("IsActive")
-                        .HasColumnType("boolean");
-
-                    b.Property<bool>("IsCloser")
                         .HasColumnType("boolean");
 
                     b.Property<string>("PasswordHash")
@@ -1845,17 +1796,6 @@ namespace IpGestion.Infrastructure.Migrations
                     b.Navigation("Entity");
                 });
 
-            modelBuilder.Entity("IpGestion.Domain.Entities.SaleCloserCommission", b =>
-                {
-                    b.HasOne("IpGestion.Domain.Entities.Sale", "Sale")
-                        .WithMany("Commissions")
-                        .HasForeignKey("SaleId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Sale");
-                });
-
             modelBuilder.Entity("IpGestion.Domain.Entities.SaleItem", b =>
                 {
                     b.HasOne("IpGestion.Domain.Entities.Sale", "Sale")
@@ -2055,8 +1995,6 @@ namespace IpGestion.Infrastructure.Migrations
 
             modelBuilder.Entity("IpGestion.Domain.Entities.Sale", b =>
                 {
-                    b.Navigation("Commissions");
-
                     b.Navigation("Items");
 
                     b.Navigation("Payments");

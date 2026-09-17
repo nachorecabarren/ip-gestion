@@ -513,7 +513,7 @@ export class VentasComponent implements OnInit {
         priceUsd: Number(item.priceUsd) || 0,
       })),
       payments: normalizedPayments,
-      closerIds: [],
+      soldByUserIds: [],
       tradeIn: raw.tradeInEnabled
         ? {
             modelId: raw.tradeInModelId,
