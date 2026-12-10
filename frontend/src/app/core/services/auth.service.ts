@@ -10,6 +10,8 @@ export interface AuthUser {
   email: string;
   displayName: string;
   role: 'OWNER' | 'EMPLOYEE' | string;
+  /** Cuenta demo para prospectos: desde ella no se envían emails. */
+  isDemo?: boolean;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -26,6 +28,7 @@ export class AuthService {
   isAdmin = computed(() => this.currentUser()?.role === 'ADMIN');
   canManageRoles = computed(() => this.isOwner() || this.isAdmin());
   isLoggedIn = computed(() => this.currentUser() !== null);
+  isDemo = computed(() => this.currentUser()?.isDemo === true);
 
   /** Called once on app start (and by the guard) to restore the session from the cookie. */
   checkSession(): Observable<boolean> {

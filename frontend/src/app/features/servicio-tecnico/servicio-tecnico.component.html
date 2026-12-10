@@ -106,6 +106,9 @@
           <div class="auth-field-error" *ngIf="form.get('retailClientEmail')?.invalid && form.get('retailClientEmail')?.touched">
             Ingresá un email válido.
           </div>
+          <div class="text-small" style="margin-top:6px" *ngIf="auth.isDemo()">
+            En la cuenta demo no se envían emails: el aviso de equipo listo no le llega al cliente.
+          </div>
         </div>
       </div>
       <div class="form-row">

@@ -29,7 +29,7 @@ public class AuthController(IAuthService auth, IConfiguration config, IWebHostEn
     }
 
     private static object Shape(AuthUserDto u) =>
-        new { userId = u.UserId, tenantId = u.TenantId, email = u.Email, displayName = u.DisplayName, role = u.Role };
+        new { userId = u.UserId, tenantId = u.TenantId, email = u.Email, displayName = u.DisplayName, role = u.Role, isDemo = Domain.DemoTenant.Is(u.TenantId) };
 
     [HttpPost("register")]
     [AllowAnonymous]

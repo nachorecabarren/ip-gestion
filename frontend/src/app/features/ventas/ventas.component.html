@@ -454,6 +454,9 @@
                 (click)="saleForm.patchValue({ sendInvoiceEmail: !saleForm.get('sendInvoiceEmail')?.value })"
               ></div>
             </label>
+            <div class="text-small" style="margin-top:6px" *ngIf="auth.isDemo()">
+              En la cuenta demo no se envían emails: la venta se guarda, pero el comprobante no le llega al cliente.
+            </div>
           </div>
 
           <div class="form-group">
