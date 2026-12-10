@@ -295,6 +295,40 @@
         <strong>u$d {{ totalCosto.toFixed(2) }}</strong>
       </div>
 
+      <div class="form-row" style="margin-top:12px" *ngIf="!editingPurchaseId()">
+        <div class="form-group form-group--grow">
+          <label>Pago</label>
+          <select class="form-control" [value]="payMode()" (change)="payMode.set($any($event.target).value)">
+            <option value="paid">Pagada ahora (sale de caja)</option>
+            <option value="account">A cuenta corriente del proveedor</option>
+          </select>
+        </div>
+        <ng-container *ngIf="payMode() === 'paid'">
+          <div class="form-group form-group--grow">
+            <label>Método</label>
+            <select class="form-control" [value]="payMethod()" (change)="payMethod.set($any($event.target).value)">
+              <option value="USD_CASH">Efectivo USD</option>
+              <option value="USDT">USDT</option>
+              <option value="ARS_CASH">Efectivo ARS</option>
+              <option value="ARS_TR">Transferencia ARS</option>
+              <option value="MERCADOPAGO">Mercado Pago</option>
+            </select>
+          </div>
+          <div class="form-group form-group--grow" *ngIf="isArs(payMethod())">
+            <label>Tipo de cambio</label>
+            <input type="number" class="form-control" [value]="payRate()" (input)="payRate.set(+$any($event.target).value)" />
+          </div>
+        </ng-container>
+      </div>
+      <div class="text-small" *ngIf="!editingPurchaseId()">
+        <ng-container *ngIf="payMode() === 'paid'">
+          Sale de caja: <strong>{{ isArs(payMethod()) ? '$ ' + (payAmount | number:'1.0-0') : 'u$d ' + payAmount.toFixed(2) }}</strong>
+        </ng-container>
+        <ng-container *ngIf="payMode() === 'account'">
+          Queda como deuda con el proveedor: <strong>u$d {{ totalCosto.toFixed(2) }}</strong> (se paga desde Cuentas corrientes).
+        </ng-container>
+      </div>
+
       <div class="form-group" style="margin-top:12px">
         <label>Notas</label>
         <textarea formControlName="notes" class="form-control" rows="2"></textarea>

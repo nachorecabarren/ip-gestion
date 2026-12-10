@@ -52,6 +52,7 @@ export class ReservasComponent implements OnInit {
   convertForm!: FormGroup;
   convertSubmitting = signal(false);
   convertError = signal('');
+  createError = signal('');
 
   readonly paymentMethods: { value: PaymentMethod; label: string }[] = [
     { value: 'USD_CASH', label: 'Efectivo USD' },
@@ -153,17 +154,26 @@ export class ReservasComponent implements OnInit {
       agreedPriceUsd: v.agreedPriceUsd,
       depositAmountUsd: v.depositAmountUsd,
       depositMethod: v.depositMethod,
+      // La seña se carga en u$d; si se cobra en pesos, la caja de pesos necesita el TC.
+      depositExchangeRateUsd: ['ARS_CASH', 'ARS_TR', 'MERCADOPAGO'].includes(v.depositMethod) && this.tcBlue() > 1 ? this.tcBlue() : null,
       notes: v.notes,
     };
+    this.createError.set('');
     this.api.createReservation(dto).subscribe({
       next: () => { this.showModal.set(false); this.load(); this.submitting.set(false); },
-      error: () => this.submitting.set(false)
+      error: (e) => {
+        this.createError.set(e?.error?.error || e?.error?.title || (e?.status === 0 ? 'No se puede conectar con el servidor.' : 'No se pudo crear la reserva.'));
+        this.submitting.set(false);
+      }
     });
   }
 
   async cancel(id: string) {
     if (!await this.confirm.open('¿Cancelar esta reserva? El cliente perderá el apartado.')) return;
-    this.api.cancelReservation(id).subscribe(() => this.load());
+    this.api.cancelReservation(id).subscribe({
+      next: () => this.load(),
+      error: (e) => alert(e?.error?.error || e?.error?.title || 'No se pudo cancelar la reserva.'),
+    });
   }
 
   get convertPayments() {
@@ -188,10 +198,14 @@ export class ReservasComponent implements OnInit {
   onConvertMethodChange(i: number, event: Event) {
     const method = (event.target as HTMLSelectElement).value;
     const isArs = method === 'ARS_CASH' || method === 'ARS_TR' || method === 'MERCADOPAGO';
-    this.convertPayments.at(i).patchValue({
-      currency: isArs ? 'ARS' : 'USD',
-      exchangeRateUsd: isArs ? this.tcBlue() : 1,
-    });
+    const ctrl = this.convertPayments.at(i);
+    const prev = ctrl.value;
+    const rate = isArs ? this.tcBlue() : 1;
+    // Al cambiar de moneda se convierte el monto: si no, u$d 500 pasaban a ser $500.
+    let amount = Number(prev.amount) || 0;
+    if (prev.currency !== 'ARS' && isArs) amount = Math.round(amount * rate);
+    else if (prev.currency === 'ARS' && !isArs && prev.exchangeRateUsd > 1) amount = Math.round((amount / prev.exchangeRateUsd) * 100) / 100;
+    ctrl.patchValue({ currency: isArs ? 'ARS' : 'USD', exchangeRateUsd: rate, amount });
   }
 
   openConvert(r: Reservation) {

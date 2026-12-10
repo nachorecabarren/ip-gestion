@@ -62,7 +62,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("TenantId", "CreatedAt");
 
-                    b.ToTable("AuditLogs");
+                    b.ToTable("AuditLogs", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.BarcodeMapping", b =>
@@ -98,7 +98,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("BarcodeMappings");
+                    b.ToTable("BarcodeMappings", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.Caja", b =>
@@ -134,7 +134,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Cajas");
+                    b.ToTable("Cajas", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.CalendarEvent", b =>
@@ -171,7 +171,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("CalendarEvents");
+                    b.ToTable("CalendarEvents", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.CashClosing", b =>
@@ -250,7 +250,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("TenantId", "CajaId", "PeriodTo");
 
-                    b.ToTable("CashClosings");
+                    b.ToTable("CashClosings", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.CashMovement", b =>
@@ -310,7 +310,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("MovementCategoryId");
 
-                    b.ToTable("CashMovements");
+                    b.ToTable("CashMovements", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.CatalogAccessory", b =>
@@ -340,7 +340,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("CatalogAccessories");
+                    b.ToTable("CatalogAccessories", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.CatalogLocation", b =>
@@ -364,7 +364,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("CatalogLocations");
+                    b.ToTable("CatalogLocations", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.CatalogModel", b =>
@@ -401,7 +401,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("CatalogModels");
+                    b.ToTable("CatalogModels", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.Competitor", b =>
@@ -428,7 +428,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Competitors");
+                    b.ToTable("Competitors", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.CompetitorPrice", b =>
@@ -462,7 +462,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("CompetitorPrices");
+                    b.ToTable("CompetitorPrices", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.Entity", b =>
@@ -533,7 +533,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("TenantId", "Type");
 
-                    b.ToTable("Entities");
+                    b.ToTable("Entities", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.EntityBalance", b =>
@@ -550,7 +550,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("EntityId");
 
-                    b.ToTable("EntityBalances");
+                    b.ToTable("EntityBalances", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.ImportSupplierOrder", b =>
@@ -590,7 +590,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("ProviderId");
 
-                    b.ToTable("ImportOrders");
+                    b.ToTable("ImportOrders", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.ImportSupplierOrderItem", b =>
@@ -652,7 +652,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("OrderId");
 
-                    b.ToTable("ImportOrderItems");
+                    b.ToTable("ImportOrderItems", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.MovementCategory", b =>
@@ -676,7 +676,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("MovementCategories");
+                    b.ToTable("MovementCategories", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.ObjectionResponse", b =>
@@ -713,7 +713,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("ObjectionResponses");
+                    b.ToTable("ObjectionResponses", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.PriceList", b =>
@@ -740,7 +740,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("PriceLists");
+                    b.ToTable("PriceLists", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.PriceListItem", b =>
@@ -775,7 +775,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("PriceListId");
 
-                    b.ToTable("PriceListItems");
+                    b.ToTable("PriceListItems", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.Purchase", b =>
@@ -783,6 +783,10 @@ namespace IpGestion.Infrastructure.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<decimal>("AccountDebtUsd")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -818,7 +822,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("TenantId");
 
-                    b.ToTable("Purchases");
+                    b.ToTable("Purchases", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.PurchaseBulkItem", b =>
@@ -862,7 +866,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("PurchaseId");
 
-                    b.ToTable("PurchaseBulkItems");
+                    b.ToTable("PurchaseBulkItems", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.Reservation", b =>
@@ -931,7 +935,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("TenantId");
 
-                    b.ToTable("Reservations");
+                    b.ToTable("Reservations", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.RetentionRule", b =>
@@ -965,7 +969,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("RetentionRules");
+                    b.ToTable("RetentionRules", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.Sale", b =>
@@ -973,6 +977,10 @@ namespace IpGestion.Infrastructure.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<decimal>("AccountDebtUsd")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1030,7 +1038,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("TenantId", "SaleDate");
 
-                    b.ToTable("Sales");
+                    b.ToTable("Sales", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.SaleItem", b =>
@@ -1075,7 +1083,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("StockItemId");
 
-                    b.ToTable("SaleItems");
+                    b.ToTable("SaleItems", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.ServiceClientJob", b =>
@@ -1147,7 +1155,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("TenantId", "Status");
 
-                    b.ToTable("ServiceClientJobs");
+                    b.ToTable("ServiceClientJobs", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.ServiceStockJob", b =>
@@ -1191,7 +1199,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("TechnicianId");
 
-                    b.ToTable("ServiceStockJobs");
+                    b.ToTable("ServiceStockJobs", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.StockBulk", b =>
@@ -1241,7 +1249,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("LocationId");
 
-                    b.ToTable("StockBulks");
+                    b.ToTable("StockBulks", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.StockItem", b =>
@@ -1330,7 +1338,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("TenantId", "Status");
 
-                    b.ToTable("StockItems");
+                    b.ToTable("StockItems", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.Tenant", b =>
@@ -1386,7 +1394,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("Name");
 
-                    b.ToTable("Tenants");
+                    b.ToTable("Tenants", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.TenantInvitation", b =>
@@ -1427,7 +1435,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("TenantId", "Status");
 
-                    b.ToTable("TenantInvitations");
+                    b.ToTable("TenantInvitations", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.TenantUser", b =>
@@ -1481,7 +1489,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("TenantId");
 
-                    b.ToTable("TenantUsers");
+                    b.ToTable("TenantUsers", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.TradeIn", b =>
@@ -1535,7 +1543,7 @@ namespace IpGestion.Infrastructure.Migrations
                     b.HasIndex("SaleId")
                         .IsUnique();
 
-                    b.ToTable("TradeIns");
+                    b.ToTable("TradeIns", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.TradeInBaseValuation", b =>
@@ -1570,7 +1578,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("TradeInValuations");
+                    b.ToTable("TradeInValuations", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.TransactionPayment", b =>
@@ -1630,7 +1638,7 @@ namespace IpGestion.Infrastructure.Migrations
 
                     b.HasIndex("SaleId");
 
-                    b.ToTable("TransactionPayments");
+                    b.ToTable("TransactionPayments", (string)null);
                 });
 
             modelBuilder.Entity("IpGestion.Domain.Entities.CashClosing", b =>

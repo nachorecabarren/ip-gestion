@@ -48,6 +48,12 @@ export class ComprasComponent implements OnInit {
   addingAccessory = signal(false);
   editingPurchaseId = signal<string | null>(null);
 
+  // Pago de la compra: sale de caja ahora, o queda como deuda con el proveedor.
+  payMode = signal<'paid' | 'account'>('paid');
+  payMethod = signal('USD_CASH');
+  payRate = signal(0);
+  tcBlue = signal(0);
+
   form!: FormGroup;
   readonly storageOptions = STORAGE_OPTIONS;
 
@@ -58,6 +64,7 @@ export class ComprasComponent implements OnInit {
     this.api.getCatalogModels().subscribe(m => this.models.set(m));
     this.api.getCatalogAccessories().subscribe(a => this.accessories.set(a));
     this.api.getCatalogLocations().subscribe(l => this.locations.set(l));
+    this.api.getTcBlue().subscribe(r => { this.tcBlue.set(r.rate); this.payRate.set(r.rate); });
     openIfQueryParam(this.route, this.router, 'nueva', () => this.openModal('device'));
   }
 
@@ -155,7 +162,16 @@ export class ComprasComponent implements OnInit {
     this.form.patchValue({ type: kind === 'device' ? 'DEVICE' : 'ACCESSORY' });
     this.addAccessoryOpenIndex.set(null);
     this.error.set('');
+    this.payMode.set('paid');
+    this.payMethod.set('USD_CASH');
+    this.payRate.set(this.tcBlue());
     this.showModal.set(true);
+  }
+
+  isArs(method: string) { return method === 'ARS_CASH' || method === 'ARS_TR' || method === 'MERCADOPAGO'; }
+
+  get payAmount(): number {
+    return this.isArs(this.payMethod()) ? Math.round(this.totalCosto * this.payRate()) : Math.round(this.totalCosto * 100) / 100;
   }
 
   openEditModal(p: Purchase) {
@@ -220,6 +236,21 @@ export class ComprasComponent implements OnInit {
       return;
     }
 
+    if (this.payMode() === 'account' && !v.providerId) {
+      this.submitting.set(false);
+      this.error.set('Para dejar la compra a cuenta corriente elegí un proveedor.');
+      return;
+    }
+    const ars = this.isArs(this.payMethod());
+    if (this.payMode() === 'paid' && ars && !(this.payRate() > 1)) {
+      this.submitting.set(false);
+      this.error.set('Cargá el tipo de cambio del pago en pesos.');
+      return;
+    }
+    const payments = this.payMode() === 'paid' && this.totalCosto > 0
+      ? [{ method: this.payMethod(), currency: ars ? 'ARS' : 'USD', amount: this.payAmount, exchangeRateUsd: ars ? this.payRate() : 1 }]
+      : [];
+
     const dto = {
       providerId: v.providerId || null,
       purchaseDate: v.purchaseDate,
@@ -227,6 +258,7 @@ export class ComprasComponent implements OnInit {
       notes: v.notes,
       deviceItems: v.deviceItems,
       bulkItems: v.bulkItems,
+      payments,
     };
     this.api.createPurchase(dto).subscribe({
       next: () => { this.showModal.set(false); this.loadPurchases(); this.submitting.set(false); },
@@ -239,7 +271,10 @@ export class ComprasComponent implements OnInit {
 
   async voidPurchase(id: string) {
     if (!await this.confirm.open('¿Anular esta compra? Esta acción no se puede deshacer.')) return;
-    this.api.voidPurchase(id).subscribe(() => this.loadPurchases());
+    this.api.voidPurchase(id).subscribe({
+      next: () => this.loadPurchases(),
+      error: (e) => alert(e?.error?.error || e?.error?.title || 'No se pudo anular la compra.'),
+    });
   }
 
   viewingPurchase = signal<Purchase | null>(null);

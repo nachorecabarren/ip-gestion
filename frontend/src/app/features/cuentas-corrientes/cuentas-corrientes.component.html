@@ -62,13 +62,21 @@
             <option value="ARS_TR">Transferencia</option>
           </select>
         </div>
+        <div class="form-group form-group--grow" *ngIf="form.value.currency === 'ARS'">
+          <label>Tipo de cambio</label>
+          <input type="number" formControlName="exchangeRateUsd" class="form-control" />
+        </div>
       </div>
+      <p class="text-small" *ngIf="form.value.currency === 'ARS'">
+        Equivale a $ {{ ((form.value.amountUsd || 0) * (form.value.exchangeRateUsd || 0)) | number:'1.0-0' }}
+      </p>
       <div class="form-group">
         <label>Notas</label>
         <input type="text" formControlName="notes" class="form-control" />
       </div>
     </div>
     <div class="modal__footer">
+      <span class="badge badge--red" *ngIf="saveError()" style="margin-right:auto">{{ saveError() }}</span>
       <button class="btn btn--ghost" (click)="dismissModal()">Cancelar</button>
       <button class="btn btn--primary" (click)="submit()">Confirmar</button>
     </div>

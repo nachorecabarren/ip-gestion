@@ -27,6 +27,8 @@ export class CuentasCorrientesComponent implements OnInit {
   pageSize = signal(100);
   loading = signal(true);
   showModal = signal(false);
+  tcBlue = signal(0);
+  saveError = signal('');
   selectedEntity = signal<EntityBalance | null>(null);
   filterMode = signal('');
 
@@ -35,6 +37,7 @@ export class CuentasCorrientesComponent implements OnInit {
   ngOnInit() {
     this.initForm();
     this.load();
+    this.api.getTcBlue().subscribe(r => this.tcBlue.set(r.rate));
   }
 
   initForm() {
@@ -45,6 +48,12 @@ export class CuentasCorrientesComponent implements OnInit {
       currency: ['USD'],
       exchangeRateUsd: [1],
       notes: [''],
+    });
+
+    // El monto se carga en u$d; si el método es en pesos, la caja registra pesos al TC.
+    this.form.get('method')?.valueChanges.subscribe(m => {
+      const isArs = ['ARS_CASH', 'ARS_TR', 'MERCADOPAGO'].includes(m);
+      this.form.patchValue({ currency: isArs ? 'ARS' : 'USD', exchangeRateUsd: isArs ? this.tcBlue() : 1 }, { emitEvent: false });
     });
   }
 
@@ -68,6 +77,7 @@ export class CuentasCorrientesComponent implements OnInit {
 
   openPayment(b: EntityBalance) {
     this.selectedEntity.set(b);
+    this.saveError.set('');
     this.form.patchValue({ entityId: b.entityId, amountUsd: Math.abs(b.balanceUsd) });
     this.form.markAsPristine();
     this.showModal.set(true);
@@ -83,9 +93,12 @@ export class CuentasCorrientesComponent implements OnInit {
     const v = this.form.value;
     // Sign: if balance > 0 (nos deben), recibimos pago → positivo. Si < 0 (debemos), pagamos → negativo
     const adj = this.selectedEntity()!.balanceUsd > 0 ? -Math.abs(v.amountUsd) : Math.abs(v.amountUsd);
-    this.api.recordPayment({ ...v, amountUsd: adj }).subscribe(() => {
-      this.showModal.set(false);
-      this.load();
+    this.api.recordPayment({ ...v, amountUsd: adj }).subscribe({
+      next: () => {
+        this.showModal.set(false);
+        this.load();
+      },
+      error: (e) => this.saveError.set(e?.error?.error || e?.error?.title || 'No se pudo registrar el pago.'),
     });
   }
 

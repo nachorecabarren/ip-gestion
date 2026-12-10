@@ -28,6 +28,95 @@ internal static class DateUtils
         };
 }
 
+// Reglas de plata compartidas por ventas, compras, reservas, service y cuentas corrientes.
+internal static class Money
+{
+    public static bool IsArsMethod(PaymentMethod m) =>
+        m is PaymentMethod.ARS_CASH or PaymentMethod.ARS_TR or PaymentMethod.MERCADOPAGO;
+
+    // Diferencia que se acepta entre lo cobrado y el total por redondeo de pesos a dólares.
+    public static decimal Tolerance(decimal totalUsd) => Math.Max(1m, Math.Round(Math.Abs(totalUsd) * 0.005m, 2));
+
+    // Valida un pago y devuelve su equivalente en USD.
+    public static decimal ToUsd(PaymentDto p)
+    {
+        if (p.Amount <= 0) throw new BusinessException("Cada pago tiene que tener un monto mayor a 0.");
+        if (p.Currency == Currency.USD) return p.Amount;
+        // Un tipo de cambio <= 1 para pesos es casi seguro un dato faltante: tomaría
+        // $1.000.000 como u$d 1.000.000.
+        if (p.ExchangeRateUsd <= 1)
+            throw new BusinessException("Falta el tipo de cambio del pago en pesos.");
+        return Math.Round(p.Amount / p.ExchangeRateUsd, 4);
+    }
+
+    // Los negocios registrados desde la app nunca recibían una caja (solo el seed la
+    // creaba), así que sus ventas/compras no dejaban movimientos. Si falta, se crea.
+    public static async Task<Domain.Entities.Caja> DefaultCajaAsync(AppDbContext db, Guid tenantId, CancellationToken ct)
+    {
+        var caja = db.Cajas.Local.FirstOrDefault(c => c.TenantId == tenantId && c.IsDefault && c.IsActive)
+            ?? await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsDefault && c.IsActive, ct)
+            ?? await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsActive, ct);
+        if (caja != null) return caja;
+        caja = NewDefaultCaja(tenantId);
+        db.Cajas.Add(caja);
+        return caja;
+    }
+
+    public static Domain.Entities.Caja NewDefaultCaja(Guid tenantId) =>
+        new() { TenantId = tenantId, Name = "Caja Principal", IsDefault = true, IsActive = true };
+
+    // Movimiento de caja para un pago en dólares que puede haberse hecho en pesos
+    // (señas de reservas y de service se cargan en u$d aunque el método sea en pesos).
+    public static (Currency Currency, decimal Amount, decimal Rate) FromUsd(PaymentMethod method, decimal amountUsd, decimal? rate)
+    {
+        if (!IsArsMethod(method)) return (Currency.USD, amountUsd, 1m);
+        if (rate is not > 1) throw new BusinessException("Falta el tipo de cambio para la seña en pesos.");
+        return (Currency.ARS, Math.Round(amountUsd * rate.Value, 2), rate.Value);
+    }
+
+    // Saldo de cuenta corriente: > 0 nos deben (cliente), < 0 les debemos (proveedor/técnico).
+    public static async Task AdjustBalanceAsync(AppDbContext db, Guid tenantId, Guid entityId, decimal deltaUsd, CancellationToken ct)
+    {
+        if (deltaUsd == 0) return;
+        if (!await db.Entities.AnyAsync(e => e.TenantId == tenantId && e.Id == entityId, ct))
+            throw new NotFoundException(nameof(Domain.Entities.Entity), entityId);
+        var bal = db.EntityBalances.Local.FirstOrDefault(b => b.EntityId == entityId)
+                  ?? await db.EntityBalances.FirstOrDefaultAsync(b => b.EntityId == entityId, ct);
+        if (bal == null)
+        {
+            bal = new Domain.Entities.EntityBalance { EntityId = entityId, BalanceUsd = 0 };
+            db.EntityBalances.Add(bal);
+        }
+        bal.BalanceUsd += deltaUsd;
+        bal.UpdatedAt = DateTime.UtcNow;
+    }
+
+    // Busca el acumulado de un accesorio+color, incluyendo filas agregadas en esta misma
+    // operación (si no, dos renglones iguales de una compra creaban dos filas de stock).
+    public static async Task<Domain.Entities.StockBulk?> FindStockBulkAsync(AppDbContext db, Guid tenantId, Guid accessoryId, string? color, CancellationToken ct)
+    {
+        var match = (color ?? string.Empty).Trim().ToLowerInvariant();
+        var local = db.StockBulks.Local.FirstOrDefault(b =>
+            b.TenantId == tenantId && b.AccessoryId == accessoryId && (b.Color ?? "").Trim().ToLowerInvariant() == match);
+        if (local != null) return local;
+        return await db.StockBulks.FirstOrDefaultAsync(b =>
+            b.TenantId == tenantId && b.AccessoryId == accessoryId && (b.Color ?? "").Trim().ToLower() == match, ct);
+    }
+}
+
+// Costo y margen de una venta. TotalUsd es lo que se cobra: ya viene descontado el
+// valor del canje, y ese equipo entra a stock con ese mismo valor como costo. Por eso
+// el margen suma el canje: si no, se restaría dos veces (acá y al vender el canje).
+internal static class SaleMath
+{
+    public static decimal Cost(Domain.Entities.Sale s) => s.Items.Sum(i =>
+        i.StockItem != null ? i.StockItem.CostUsd * i.Quantity
+        : i.StockBulk != null ? i.StockBulk.CostUsd * i.Quantity
+        : 0m);
+
+    public static decimal Margin(Domain.Entities.Sale s) => s.TotalUsd + (s.TradeIn?.ValueUsd ?? 0m) - Cost(s);
+}
+
 // ─── DASHBOARD ─────────────────────────────────────────────
 public class DashboardService(AppDbContext db) : IDashboardService
 {
@@ -45,20 +134,21 @@ public class DashboardService(AppDbContext db) : IDashboardService
         var sales = await db.Sales
             .Where(s => s.TenantId == tenantId && s.SaleDate >= from && s.Status == SaleStatus.COMPLETED)
             .Include(s => s.Items).ThenInclude(i => i.StockItem)
+            .Include(s => s.Items).ThenInclude(i => i.StockBulk)
             .Include(s => s.TradeIn)
             .ToListAsync(ct);
 
         var facturacion = sales.Sum(s => s.TotalUsd);
-        var costo = sales.SelectMany(s => s.Items)
-            .Where(i => i.StockItem != null)
-            .Sum(i => i.StockItem!.CostUsd * i.Quantity);
-        var margen = facturacion - costo;
+        var margen = sales.Sum(SaleMath.Margin);
 
         var ventasConCanje = sales.Count(s => s.TradeIn != null);
         var porcentajeCanje = sales.Count > 0 ? Math.Round(100m * ventasConCanje / sales.Count, 1) : 0m;
 
+        // Solo egresos cargados a mano en Cajas (alquiler, sueldos, etc.). Los EXPENSE con
+        // referencia son reversiones de ventas anuladas o pagos de cuentas corrientes,
+        // que no son gastos del negocio.
         var gastoOp = await db.CashMovements
-            .Where(m => m.TenantId == tenantId && m.Type == CashMovementType.EXPENSE && m.CreatedAt >= from)
+            .Where(m => m.TenantId == tenantId && m.Type == CashMovementType.EXPENSE && m.ReferenceId == null && m.CreatedAt >= from)
             .SumAsync(m => m.AmountUsd, ct);
 
         var stock = await db.StockItems
@@ -81,6 +171,7 @@ public class DashboardService(AppDbContext db) : IDashboardService
             .Include(s => s.Items).ThenInclude(i => i.StockItem).ThenInclude(si => si!.Model)
             .Include(s => s.Items).ThenInclude(i => i.StockBulk).ThenInclude(sb => sb!.Accessory)
             .Include(s => s.Entity)
+            .Include(s => s.TradeIn)
             .OrderByDescending(s => s.SaleDate)
             .Take(count)
             .ToListAsync(ct);
@@ -91,7 +182,7 @@ public class DashboardService(AppDbContext db) : IDashboardService
                 ?? (s.Items.FirstOrDefault()?.StockBulk != null ? s.Items.FirstOrDefault()!.StockBulk!.Accessory.Name : "Accesorio"),
             s.Entity?.Name ?? s.RetailClientName ?? "Consumidor Final",
             s.TotalUsd,
-            s.TotalUsd - s.Items.Where(i => i.StockItem != null).Sum(i => i.StockItem!.CostUsd)
+            SaleMath.Margin(s)
         ));
     }
 
@@ -375,8 +466,26 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
     }
 
 
-    public async Task<SaleDto> CreateAsync(Guid tenantId, CreateSaleDto dto, CancellationToken ct = default)
+    public Task<SaleDto> CreateAsync(Guid tenantId, CreateSaleDto dto, CancellationToken ct = default)
+        => CreateInternalAsync(tenantId, dto, null, ct);
+
+    // reservation != null cuando la venta concreta una reserva: su equipo está RESERVED
+    // (no AVAILABLE) y la seña ya entró a caja, así que cuenta como cobrada.
+    internal async Task<SaleDto> CreateInternalAsync(Guid tenantId, CreateSaleDto dto, Domain.Entities.Reservation? reservation, CancellationToken ct)
     {
+        if (dto.Items.Count == 0) throw new BusinessException("La venta no tiene ítems.");
+        if (dto.EntityId.HasValue && !await db.Entities.AnyAsync(e => e.TenantId == tenantId && e.Id == dto.EntityId.Value, ct))
+            throw new NotFoundException(nameof(Domain.Entities.Entity), dto.EntityId.Value);
+
+        // El total que manda el front es ítems − canje. Se verifica acá para que un
+        // error de cálculo del navegador no termine grabado como facturación.
+        var itemsTotal = dto.Items.Sum(i => i.PriceUsd * i.Quantity);
+        var tradeInValue = dto.TradeIn?.ValueUsd ?? 0m;
+        if (tradeInValue < 0) throw new BusinessException("El valor del canje no puede ser negativo.");
+        if (tradeInValue > itemsTotal) throw new BusinessException("El valor del canje no puede superar el total de la venta.");
+        if (Math.Abs(itemsTotal - tradeInValue - dto.TotalUsd) > 0.01m)
+            throw new BusinessException($"El total (u$d {dto.TotalUsd:0.00}) no coincide con los ítems menos el canje (u$d {itemsTotal - tradeInValue:0.00}).");
+
         var sale = new Domain.Entities.Sale
         {
             TenantId = tenantId,
@@ -395,9 +504,32 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
             Status = SaleStatus.COMPLETED
         };
 
-        // Add items + update stock
+        // Items + stock: solo se vende lo que es del negocio y está disponible.
         foreach (var item in dto.Items)
         {
+            if (item.Quantity <= 0) throw new BusinessException("La cantidad de cada ítem tiene que ser mayor a 0.");
+            if (item.PriceUsd < 0) throw new BusinessException("El precio de un ítem no puede ser negativo.");
+
+            if (item.StockItemId.HasValue)
+            {
+                var si = await db.StockItems.FirstOrDefaultAsync(s => s.TenantId == tenantId && s.Id == item.StockItemId.Value, ct)
+                    ?? throw new NotFoundException(nameof(Domain.Entities.StockItem), item.StockItemId.Value);
+                var reservedForThis = reservation != null && reservation.StockItemId == si.Id && si.Status == StockStatus.RESERVED;
+                if (si.Status != StockStatus.AVAILABLE && !reservedForThis)
+                    throw new BusinessException($"El equipo {si.ImeiSerial ?? si.InternalCode} no está disponible para vender (estado: {si.Status}).");
+                if (item.Quantity != 1) throw new BusinessException("Un equipo con IMEI/serie se vende de a uno.");
+                si.Status = StockStatus.SOLD;
+            }
+            if (item.StockBulkId.HasValue)
+            {
+                var sb = await db.StockBulks.Include(b => b.Accessory)
+                    .FirstOrDefaultAsync(b => b.TenantId == tenantId && b.Id == item.StockBulkId.Value, ct)
+                    ?? throw new NotFoundException(nameof(Domain.Entities.StockBulk), item.StockBulkId.Value);
+                if (sb.Quantity < item.Quantity)
+                    throw new BusinessException($"No hay stock suficiente de {sb.Accessory.Name}: quedan {sb.Quantity}.");
+                sb.Quantity -= item.Quantity;
+            }
+
             sale.Items.Add(new Domain.Entities.SaleItem
             {
                 TenantId = tenantId,
@@ -407,28 +539,18 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
                 Quantity = item.Quantity,
                 PriceUsd = item.PriceUsd
             });
-            if (item.StockItemId.HasValue)
-            {
-                var si = await db.StockItems.FindAsync([item.StockItemId.Value], ct);
-                if (si != null) si.Status = StockStatus.SOLD;
-            }
-            if (item.StockBulkId.HasValue)
-            {
-                var sb = await db.StockBulks.FindAsync([item.StockBulkId.Value], ct);
-                if (sb != null) sb.Quantity = Math.Max(0, sb.Quantity - item.Quantity);
-            }
         }
 
         // Payments — cada pago además genera su movimiento de caja (SALE), así el
-        // saldo de Cajas refleja la venta. Va a la caja por defecto del negocio,
-        // que siempre existe (se crea junto con el tenant).
-        var defaultCaja = await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsDefault && c.IsActive, ct)
-            ?? await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsActive, ct);
+        // saldo de Cajas refleja la venta.
+        var defaultCaja = await Money.DefaultCajaAsync(db, tenantId, ct);
         var movementCode = sale.Id.ToString("N")[..8].ToUpperInvariant();
+        decimal paidUsd = 0;
 
         foreach (var p in dto.Payments)
         {
-            var amountUsd = p.Currency == Currency.USD ? p.Amount : p.Amount / p.ExchangeRateUsd;
+            var amountUsd = Money.ToUsd(p);
+            paidUsd += amountUsd;
             sale.Payments.Add(new Domain.Entities.TransactionPayment
             {
                 TenantId = tenantId,
@@ -456,6 +578,20 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
                     ReferenceType = "SALE",
                     Detail = $"Venta #{movementCode}"
                 });
+        }
+
+        // Lo que no se cobró: o queda en la cuenta corriente del cliente, o la venta no cierra.
+        var depositUsd = reservation is { DepositMethod: not null } ? reservation.DepositAmountUsd : 0m;
+        var pendingUsd = dto.TotalUsd - depositUsd - paidUsd;
+        var tolerance = Money.Tolerance(dto.TotalUsd);
+        if (pendingUsd < -tolerance)
+            throw new BusinessException($"Los pagos (u$d {paidUsd + depositUsd:0.00}) superan el total de la venta (u$d {dto.TotalUsd:0.00}).");
+        if (pendingUsd > tolerance)
+        {
+            if (!dto.EntityId.HasValue)
+                throw new BusinessException($"Faltan u$d {pendingUsd:0.00} por cobrar. Cargá el pago completo o elegí un cliente registrado para dejar el saldo en su cuenta corriente.");
+            sale.AccountDebtUsd = Math.Round(pendingUsd, 2);
+            await Money.AdjustBalanceAsync(db, tenantId, dto.EntityId.Value, sale.AccountDebtUsd, ct);
         }
 
         // Trade-in (canje): registra el canje y da de alta el equipo recibido en stock
@@ -503,6 +639,8 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
             var saleCode = sale.Id.ToString("N")[..8].ToUpperInvariant();
             var itemLines = created.Items.Select(i =>
                 $"{i.ItemName}{(i.Quantity > 1 ? $" x{i.Quantity}" : "")} — u$d {i.PriceUsd:0.00}").ToList();
+            if (created.TradeInValueUsd is > 0)
+                itemLines.Add($"Canje entregado — u$d -{created.TradeInValueUsd:0.00}");
             var paymentsSummary = string.Join(" · ", created.Payments.Select(p =>
                 $"{p.Method}: {(p.Currency == Currency.USD ? "u$d" : "$")} {p.Amount:0.00}"));
             await emailService.SendSaleInvoiceAsync(
@@ -518,11 +656,21 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
         var sale = await db.Sales
             .Include(s => s.Items)
             .Include(s => s.Payments)
+            .Include(s => s.TradeIn).ThenInclude(t => t!.StockItem)
             .FirstOrDefaultAsync(s => s.TenantId == tenantId && s.Id == id, ct)
             ?? throw new NotFoundException(nameof(Domain.Entities.Sale), id);
 
-        if (sale.Status == SaleStatus.VOIDED)
+        if (sale.Status != SaleStatus.COMPLETED)
             throw new BusinessException("La venta ya está anulada.");
+
+        // ─── El equipo recibido en canje sale del stock ──────────
+        // Si ya se vendió o está reservado, anular dejaría el stock y la caja inconsistentes.
+        if (sale.TradeIn?.StockItem is { } tradeInItem && tradeInItem.Status != StockStatus.VOIDED)
+        {
+            if (tradeInItem.Status != StockStatus.AVAILABLE)
+                throw new BusinessException("No se puede anular: el equipo recibido en canje ya se vendió, está reservado o en service. Anulá primero esa operación.");
+            tradeInItem.Status = StockStatus.VOIDED;
+        }
 
         sale.Status = SaleStatus.VOIDED;
 
@@ -531,7 +679,7 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
             // ─── Restaurar equipo unitario ─────────────────────────
             if (item.StockItemId.HasValue)
             {
-                var si = await db.StockItems.FindAsync([item.StockItemId.Value], ct);
+                var si = await db.StockItems.FirstOrDefaultAsync(s => s.TenantId == tenantId && s.Id == item.StockItemId.Value, ct);
                 if (si != null)
                 {
                     // Si vino de reserva → volver a RESERVED, sino AVAILABLE
@@ -555,7 +703,7 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
             // ─── Restaurar accesorio bulk ──────────────────────────
             if (item.StockBulkId.HasValue)
             {
-                var sb = await db.StockBulks.FindAsync([item.StockBulkId.Value], ct);
+                var sb = await db.StockBulks.FirstOrDefaultAsync(b => b.TenantId == tenantId && b.Id == item.StockBulkId.Value, ct);
                 if (sb != null) sb.Quantity += item.Quantity;
             }
         }
@@ -582,23 +730,14 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
                 ExchangeRateUsd = mov.ExchangeRateUsd,
                 ReferenceId = sale.Id,
                 ReferenceType = "SALE_VOID",
-                Detail = $"Reversión venta anulada #{sale.Id.ToString()[..8]}"
+                Detail = $"Reversión venta anulada #{sale.Id.ToString("N")[..8].ToUpperInvariant()}"
             });
         }
 
         // ─── Revertir saldo de cuenta corriente ───────────────────
-        if (sale.EntityId.HasValue)
-        {
-            var balance = await db.EntityBalances.FindAsync([sale.EntityId.Value], ct);
-            if (balance != null)
-            {
-                // Si la venta generó deuda (pagos parciales), revertirla
-                var totalPagado = sale.Payments.Sum(p => p.AmountUsd);
-                var diferencia = sale.TotalUsd - totalPagado;
-                if (diferencia > 0)
-                    balance.BalanceUsd -= diferencia; // quitar la deuda que quedaba
-            }
-        }
+        // Exactamente lo que esta venta cargó a la cuenta del cliente al crearse.
+        if (sale.EntityId.HasValue && sale.AccountDebtUsd != 0)
+            await Money.AdjustBalanceAsync(db, tenantId, sale.EntityId.Value, -sale.AccountDebtUsd, ct);
 
         await db.SaveChangesAsync(ct);
     }
@@ -606,11 +745,10 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
 
     private static SaleDto MapSale(Domain.Entities.Sale s, Dictionary<Guid, string> userNames)
     {
-        var costo = s.Items.Where(i => i.StockItem != null).Sum(i => i.StockItem!.CostUsd * i.Quantity);
         var soldBy = s.SoldByUserIds.Count > 0 && userNames.TryGetValue(s.SoldByUserIds[0], out var name) ? name : null;
         return new SaleDto(s.Id,
             s.Entity?.Name ?? s.RetailClientName, s.Entity?.Phone ?? s.RetailClientPhone,
-            s.SaleCategory, s.Origin, s.TotalUsd, s.TotalUsd - costo, s.WarrantyDays, s.Status, s.Notes, s.SaleDate,
+            s.SaleCategory, s.Origin, s.TotalUsd, SaleMath.Margin(s), s.WarrantyDays, s.Status, s.Notes, s.SaleDate,
             s.Items.Select(i => new SaleItemDto(i.Id, i.Type,
                 i.StockItem?.Model?.Name
                     ?? (i.StockBulk != null ? $"{i.StockBulk.Accessory.Name}{(i.StockBulk.Color != null ? $" - {i.StockBulk.Color}" : "")}" : "Accesorio"),
@@ -629,7 +767,6 @@ public class PurchaseService(AppDbContext db) : IPurchaseService
     // NULL, "" y espacios en blanco deben tratarse como "sin color" — si no, un accesorio
     // cargado sin color por dos vías distintas (ej. NULL de un seed vs "" del form) termina
     // creando una fila de StockBulk duplicada en vez de sumarse a la existente.
-    private static string NormalizeColorForMatch(string? color) => (color ?? string.Empty).Trim().ToLowerInvariant();
     private static string? NormalizeColorForStorage(string? color) => string.IsNullOrWhiteSpace(color) ? null : color.Trim();
 
     public async Task<PagedResult<PurchaseDto>> GetPagedAsync(Guid tenantId, int page, int pageSize, CancellationToken ct = default)
@@ -693,6 +830,13 @@ public class PurchaseService(AppDbContext db) : IPurchaseService
             Status = PurchaseStatus.ACTIVE
         };
 
+        if (dto.DeviceItems.Count == 0 && dto.BulkItems.Count == 0)
+            throw new BusinessException("La compra no tiene ítems.");
+        if (dto.DeviceItems.Any(i => i.CostUsd < 0) || dto.BulkItems.Any(b => b.CostUsd < 0))
+            throw new BusinessException("El costo de un ítem no puede ser negativo.");
+        if (dto.BulkItems.Any(b => b.Quantity <= 0))
+            throw new BusinessException("La cantidad de cada accesorio tiene que ser mayor a 0.");
+
         foreach (var item in dto.DeviceItems)
         {
             var si = new Domain.Entities.StockItem
@@ -717,12 +861,18 @@ public class PurchaseService(AppDbContext db) : IPurchaseService
 
         foreach (var bulk in dto.BulkItems)
         {
-            var matchColor = NormalizeColorForMatch(bulk.Color);
-            var existing = await db.StockBulks.FirstOrDefaultAsync(b =>
-                b.TenantId == tenantId && b.AccessoryId == bulk.AccessoryId
-                && (b.Color ?? "").Trim().ToLower() == matchColor, ct);
+            var existing = await Money.FindStockBulkAsync(db, tenantId, bulk.AccessoryId, bulk.Color, ct);
             if (existing != null)
+            {
+                // Costo promedio ponderado: si no, el acumulado se quedaba para siempre
+                // con el costo de la primera compra y el margen de accesorios mentía.
+                var totalQty = Math.Max(existing.Quantity, 0) + bulk.Quantity;
+                existing.CostUsd = totalQty > 0
+                    ? Math.Round((Math.Max(existing.Quantity, 0) * existing.CostUsd + bulk.Quantity * bulk.CostUsd) / totalQty, 4)
+                    : bulk.CostUsd;
+                existing.SuggestedPriceUsd = bulk.SuggestedPriceUsd;
                 existing.Quantity += bulk.Quantity;
+            }
             else
                 db.StockBulks.Add(new Domain.Entities.StockBulk
                 {
@@ -754,16 +904,17 @@ public class PurchaseService(AppDbContext db) : IPurchaseService
 
         // Cada pago genera su movimiento de caja (PURCHASE) en la caja por defecto,
         // igual que en Ventas, para que el saldo de Cajas refleje la compra.
+        decimal paidUsd = 0;
         if (dto.Payments is { Count: > 0 })
         {
-            var defaultCaja = await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsDefault && c.IsActive, ct)
-                ?? await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsActive, ct);
-            if (defaultCaja != null)
+            var defaultCaja = await Money.DefaultCajaAsync(db, tenantId, ct);
             {
                 var purchaseCode = purchase.Id.ToString("N")[..8].ToUpperInvariant();
                 foreach (var p in dto.Payments)
                 {
-                    var amountUsd = p.Currency == Currency.USD ? p.Amount : p.Amount / p.ExchangeRateUsd;
+                    var amountUsd = Money.ToUsd(p);
+                    paidUsd += amountUsd;
+                    if (defaultCaja == null) continue;
                     db.CashMovements.Add(new Domain.Entities.CashMovement
                     {
                         TenantId = tenantId,
@@ -782,6 +933,19 @@ public class PurchaseService(AppDbContext db) : IPurchaseService
             }
         }
 
+        // Lo que no se pagó queda como deuda con el proveedor (saldo negativo).
+        var pendingUsd = purchase.TotalUsd - paidUsd;
+        var tolerance = Money.Tolerance(purchase.TotalUsd);
+        if (pendingUsd < -tolerance)
+            throw new BusinessException($"Los pagos (u$d {paidUsd:0.00}) superan el total de la compra (u$d {purchase.TotalUsd:0.00}).");
+        if (pendingUsd > tolerance)
+        {
+            if (!dto.ProviderId.HasValue)
+                throw new BusinessException($"Faltan u$d {pendingUsd:0.00} por pagar. Cargá el pago completo o elegí un proveedor para dejar el saldo en su cuenta corriente.");
+            purchase.AccountDebtUsd = Math.Round(pendingUsd, 2);
+            await Money.AdjustBalanceAsync(db, tenantId, dto.ProviderId.Value, -purchase.AccountDebtUsd, ct);
+        }
+
         await db.SaveChangesAsync(ct);
         return (await GetByIdAsync(tenantId, purchase.Id, ct))!;
     }
@@ -791,6 +955,15 @@ public class PurchaseService(AppDbContext db) : IPurchaseService
         var p = await db.Purchases.Include(x => x.StockItems).Include(x => x.BulkItems)
             .FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct)
             ?? throw new NotFoundException(nameof(Domain.Entities.Purchase), id);
+        if (p.Status == PurchaseStatus.CANCELLED)
+            throw new BusinessException("La compra ya está anulada.");
+
+        // Un equipo vendido/reservado/en service no puede "des-comprarse": quedaría una
+        // venta con un equipo anulado y la caja no cerraría.
+        var busy = p.StockItems.Where(i => i.Status is not (StockStatus.AVAILABLE or StockStatus.VOIDED)).ToList();
+        if (busy.Count > 0)
+            throw new BusinessException($"No se puede anular: {busy.Count} equipo(s) de esta compra ya se vendieron, están reservados o en service.");
+
         p.Status = PurchaseStatus.CANCELLED;
         p.StockItems.ToList().ForEach(i => i.Status = StockStatus.VOIDED);
 
@@ -799,12 +972,14 @@ public class PurchaseService(AppDbContext db) : IPurchaseService
         // cantidad que esta compra le había sumado al acumulado de StockBulk.
         foreach (var bulk in p.BulkItems)
         {
-            var voidMatchColor = NormalizeColorForMatch(bulk.Color);
-            var stockBulk = await db.StockBulks.FirstOrDefaultAsync(b =>
-                b.TenantId == tenantId && b.AccessoryId == bulk.AccessoryId
-                && (b.Color ?? "").Trim().ToLower() == voidMatchColor, ct);
-            if (stockBulk != null) stockBulk.Quantity = Math.Max(0, stockBulk.Quantity - bulk.Quantity);
+            var stockBulk = await Money.FindStockBulkAsync(db, tenantId, bulk.AccessoryId, bulk.Color, ct);
+            if (stockBulk == null || stockBulk.Quantity < bulk.Quantity)
+                throw new BusinessException($"No se puede anular: ya se vendieron accesorios de esta compra (quedan {stockBulk?.Quantity ?? 0} de {bulk.Quantity}).");
+            stockBulk.Quantity -= bulk.Quantity;
         }
+
+        if (p.ProviderId.HasValue && p.AccountDebtUsd != 0)
+            await Money.AdjustBalanceAsync(db, tenantId, p.ProviderId.Value, p.AccountDebtUsd, ct);
 
         var cajaMovements = await db.CashMovements
             .Where(m => m.TenantId == tenantId && m.ReferenceId == p.Id && m.ReferenceType == "PURCHASE")
@@ -822,7 +997,7 @@ public class PurchaseService(AppDbContext db) : IPurchaseService
                 ExchangeRateUsd = mov.ExchangeRateUsd,
                 ReferenceId = p.Id,
                 ReferenceType = "PURCHASE_VOID",
-                Detail = $"Reversión compra anulada #{p.Id.ToString()[..8]}"
+                Detail = $"Reversión compra anulada #{p.Id.ToString("N")[..8].ToUpperInvariant()}"
             });
 
         await db.SaveChangesAsync(ct);
@@ -852,6 +1027,11 @@ public class PurchaseService(AppDbContext db) : IPurchaseService
             if (!providerExists) throw new NotFoundException(nameof(Domain.Entities.Entity), dto.ProviderId.Value);
         }
 
+        // Lo pagado no cambia al editar: cambia el total, y con él la deuda con el proveedor.
+        var oldProviderId = p.ProviderId;
+        var oldDebt = p.AccountDebtUsd;
+        var paidUsd = p.TotalUsd - p.AccountDebtUsd;
+
         p.ProviderId = dto.ProviderId;
         p.PurchaseDate = DateUtils.NormalizeToUtc(dto.PurchaseDate);
         p.Notes = dto.Notes;
@@ -880,16 +1060,13 @@ public class PurchaseService(AppDbContext db) : IPurchaseService
 
             // Si cambió de accesorio/color, hay que revertir la cantidad vieja del
             // StockBulk anterior y aplicar la nueva al StockBulk correspondiente.
-            var oldMatchColor = NormalizeColorForMatch(bulkItem.Color);
-            var oldStockBulk = await db.StockBulks.FirstOrDefaultAsync(b =>
-                b.TenantId == tenantId && b.AccessoryId == bulkItem.AccessoryId
-                && (b.Color ?? "").Trim().ToLower() == oldMatchColor, ct);
-            if (oldStockBulk != null) oldStockBulk.Quantity = Math.Max(0, oldStockBulk.Quantity - bulkItem.Quantity);
+            if (bulkDto.Quantity <= 0) throw new BusinessException("La cantidad de cada accesorio tiene que ser mayor a 0.");
+            var oldStockBulk = await Money.FindStockBulkAsync(db, tenantId, bulkItem.AccessoryId, bulkItem.Color, ct);
+            if (oldStockBulk == null || oldStockBulk.Quantity < bulkItem.Quantity)
+                throw new BusinessException("No se puede cambiar ese renglón: ya se vendieron accesorios de esta compra.");
+            oldStockBulk.Quantity -= bulkItem.Quantity;
 
-            var newMatchColor = NormalizeColorForMatch(bulkDto.Color);
-            var newStockBulk = await db.StockBulks.FirstOrDefaultAsync(b =>
-                b.TenantId == tenantId && b.AccessoryId == bulkDto.AccessoryId
-                && (b.Color ?? "").Trim().ToLower() == newMatchColor, ct);
+            var newStockBulk = await Money.FindStockBulkAsync(db, tenantId, bulkDto.AccessoryId, bulkDto.Color, ct);
             if (newStockBulk != null)
                 newStockBulk.Quantity += bulkDto.Quantity;
             else
@@ -912,13 +1089,25 @@ public class PurchaseService(AppDbContext db) : IPurchaseService
 
         p.TotalUsd = p.StockItems.Sum(i => i.CostUsd) + p.BulkItems.Sum(i => i.CostUsd * i.Quantity);
 
+        if (oldProviderId.HasValue && oldDebt != 0)
+            await Money.AdjustBalanceAsync(db, tenantId, oldProviderId.Value, oldDebt, ct);
+        var newDebt = Math.Round(p.TotalUsd - paidUsd, 2);
+        if (newDebt > Money.Tolerance(p.TotalUsd))
+        {
+            if (!p.ProviderId.HasValue)
+                throw new BusinessException($"Con este cambio quedan u$d {newDebt:0.00} sin pagar. Elegí un proveedor para dejarlos en su cuenta corriente.");
+            p.AccountDebtUsd = newDebt;
+            await Money.AdjustBalanceAsync(db, tenantId, p.ProviderId.Value, -newDebt, ct);
+        }
+        else p.AccountDebtUsd = 0;
+
         await db.SaveChangesAsync(ct);
         return (await GetByIdAsync(tenantId, p.Id, ct))!;
     }
 }
 
 // ─── RESERVATION SERVICE ───────────────────────────────────
-public class ReservationService(AppDbContext db, IEmailService emailService) : IReservationService
+public class ReservationService(AppDbContext db, IEmailService emailService, ITcBlueService tcBlue) : IReservationService
 {
     public async Task<PagedResult<ReservationDto>> GetPagedAsync(Guid tenantId, ReservationStatus? status, int page, int pageSize, CancellationToken ct = default)
     {
@@ -939,6 +1128,12 @@ public class ReservationService(AppDbContext db, IEmailService emailService) : I
 
     public async Task<ReservationDto> CreateAsync(Guid tenantId, CreateReservationDto dto, CancellationToken ct = default)
     {
+        if (dto.AgreedPriceUsd <= 0) throw new BusinessException("El precio acordado tiene que ser mayor a 0.");
+        if (dto.DepositAmountUsd < 0) throw new BusinessException("La seña no puede ser negativa.");
+        if (dto.DepositAmountUsd > dto.AgreedPriceUsd) throw new BusinessException("La seña no puede superar el precio acordado.");
+        if (dto.EntityId.HasValue && !await db.Entities.AnyAsync(e => e.TenantId == tenantId && e.Id == dto.EntityId.Value, ct))
+            throw new NotFoundException(nameof(Domain.Entities.Entity), dto.EntityId.Value);
+
         var res = new Domain.Entities.Reservation
         {
             TenantId = tenantId,
@@ -957,8 +1152,11 @@ public class ReservationService(AppDbContext db, IEmailService emailService) : I
         };
         if (dto.StockItemId.HasValue)
         {
-            var si = await db.StockItems.FindAsync([dto.StockItemId.Value], ct);
-            if (si != null) si.Status = StockStatus.RESERVED;
+            var si = await db.StockItems.FirstOrDefaultAsync(s => s.TenantId == tenantId && s.Id == dto.StockItemId.Value, ct)
+                ?? throw new NotFoundException(nameof(Domain.Entities.StockItem), dto.StockItemId.Value);
+            if (si.Status != StockStatus.AVAILABLE)
+                throw new BusinessException($"El equipo no está disponible para reservar (estado: {si.Status}).");
+            si.Status = StockStatus.RESERVED;
         }
         db.Reservations.Add(res);
 
@@ -966,8 +1164,12 @@ public class ReservationService(AppDbContext db, IEmailService emailService) : I
         // sin esto quedaba solo como dato del formulario y nunca se veía en Cajas.
         if (dto.DepositAmountUsd > 0 && dto.DepositMethod.HasValue)
         {
-            var defaultCaja = await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsDefault && c.IsActive, ct)
-                ?? await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsActive, ct);
+            // La seña se carga en u$d; si se cobró en pesos, la caja de pesos tiene que
+            // ver pesos (antes se grababan los dólares como si fueran pesos).
+            var rate = dto.DepositExchangeRateUsd;
+            if (Money.IsArsMethod(dto.DepositMethod.Value) && rate is not > 1) rate = await tcBlue.GetCurrentRateAsync(ct);
+            var (currency, amount, appliedRate) = Money.FromUsd(dto.DepositMethod.Value, dto.DepositAmountUsd, rate);
+            var defaultCaja = await Money.DefaultCajaAsync(db, tenantId, ct);
             if (defaultCaja != null)
             {
                 var clientLabel = dto.RetailClientName ?? "Reserva";
@@ -977,9 +1179,9 @@ public class ReservationService(AppDbContext db, IEmailService emailService) : I
                     CajaId = defaultCaja.Id,
                     Type = CashMovementType.INCOME,
                     Method = dto.DepositMethod.Value,
-                    Currency = Currency.USD,
-                    Amount = dto.DepositAmountUsd,
-                    ExchangeRateUsd = 1,
+                    Currency = currency,
+                    Amount = amount,
+                    ExchangeRateUsd = appliedRate,
                     AmountUsd = dto.DepositAmountUsd,
                     ReferenceId = res.Id,
                     ReferenceType = "RESERVATION_DEPOSIT",
@@ -996,11 +1198,15 @@ public class ReservationService(AppDbContext db, IEmailService emailService) : I
     {
         var r = await db.Reservations.FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct)
             ?? throw new NotFoundException(nameof(Domain.Entities.Reservation), id);
+        if (r.Status != ReservationStatus.ACTIVE)
+            throw new BusinessException("Solo se pueden cancelar reservas activas.");
+        // La seña queda en caja (se pierde al cancelar). Si se devuelve, se registra
+        // como egreso en Cajas.
         r.Status = ReservationStatus.CANCELLED;
         if (r.StockItemId.HasValue)
         {
-            var si = await db.StockItems.FindAsync([r.StockItemId.Value], ct);
-            if (si != null) si.Status = StockStatus.AVAILABLE;
+            var si = await db.StockItems.FirstOrDefaultAsync(s => s.TenantId == tenantId && s.Id == r.StockItemId.Value, ct);
+            if (si is { Status: StockStatus.RESERVED }) si.Status = StockStatus.AVAILABLE;
         }
         await db.SaveChangesAsync(ct);
     }
@@ -1009,11 +1215,14 @@ public class ReservationService(AppDbContext db, IEmailService emailService) : I
     {
         var r = await db.Reservations.FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == reservationId, ct)
             ?? throw new NotFoundException(nameof(Domain.Entities.Reservation), reservationId);
-        var saleService = new SaleService(db, emailService);
-        var sale = await saleService.CreateAsync(tenantId, dto with { Origin = SaleOrigin.RESERVATION }, ct);
+        if (r.Status != ReservationStatus.ACTIVE)
+            throw new BusinessException("La reserva ya no está activa.");
+        if (r.StockItemId.HasValue && !dto.Items.Any(i => i.StockItemId == r.StockItemId))
+            throw new BusinessException("La venta tiene que incluir el equipo reservado.");
+        // Se marca antes de crear la venta para que quede en el mismo SaveChanges.
         r.Status = ReservationStatus.SOLD;
-        await db.SaveChangesAsync(ct);
-        return sale;
+        var saleService = new SaleService(db, emailService);
+        return await saleService.CreateInternalAsync(tenantId, dto with { Origin = SaleOrigin.RESERVATION }, r, ct);
     }
 
     private static ReservationDto Map(Domain.Entities.Reservation r) => new(
@@ -1029,6 +1238,11 @@ public class CajaService(AppDbContext db) : ICajaService
     public async Task<IEnumerable<CajaDto>> GetCajasAsync(Guid tenantId, CancellationToken ct = default)
     {
         var cajas = await db.Cajas.Where(c => c.TenantId == tenantId && c.IsActive).ToListAsync(ct);
+        if (cajas.Count == 0)
+        {
+            cajas.Add(await Money.DefaultCajaAsync(db, tenantId, ct));
+            await db.SaveChangesAsync(ct);
+        }
         var result = new List<CajaDto>();
         foreach (var caja in cajas)
         {
@@ -1060,6 +1274,13 @@ public class CajaService(AppDbContext db) : ICajaService
 
     public async Task<CashMovementDto> RegisterMovementAsync(Guid tenantId, CreateCashMovementDto dto, CancellationToken ct = default)
     {
+        if (!await db.Cajas.AnyAsync(c => c.TenantId == tenantId && c.Id == dto.CajaId, ct))
+            throw new NotFoundException(nameof(Domain.Entities.Caja), dto.CajaId);
+        // Ventas y compras generan sus propios movimientos; a mano solo ingresos/egresos.
+        if (dto.Type is not (CashMovementType.INCOME or CashMovementType.EXPENSE))
+            throw new BusinessException("Un movimiento manual solo puede ser ingreso o egreso.");
+        var amountUsd = Money.ToUsd(new PaymentDto(dto.Method, dto.Currency, dto.Amount, dto.ExchangeRateUsd));
+
         var mov = new Domain.Entities.CashMovement
         {
             TenantId = tenantId,
@@ -1068,8 +1289,8 @@ public class CajaService(AppDbContext db) : ICajaService
             Method = dto.Method,
             Currency = dto.Currency,
             Amount = dto.Amount,
-            ExchangeRateUsd = dto.ExchangeRateUsd,
-            AmountUsd = dto.Currency == Currency.USD ? dto.Amount : dto.Amount / dto.ExchangeRateUsd,
+            ExchangeRateUsd = dto.Currency == Currency.USD ? 1 : dto.ExchangeRateUsd,
+            AmountUsd = amountUsd,
             MovementCategoryId = dto.CategoryId,
             Detail = dto.Detail
         };
@@ -1171,7 +1392,7 @@ public class CajaService(AppDbContext db) : ICajaService
 }
 
 // ─── SERVICE TECH ──────────────────────────────────────────
-public class ServiceTechService(AppDbContext db, IEmailService emailService) : IServiceTechService
+public class ServiceTechService(AppDbContext db, IEmailService emailService, ITcBlueService tcBlue) : IServiceTechService
 {
     private async Task<string> NextSvCodeAsync(Guid tenantId, CancellationToken ct)
     {
@@ -1200,6 +1421,13 @@ public class ServiceTechService(AppDbContext db, IEmailService emailService) : I
 
     public async Task<ServiceClientJobDto> CreateClientJobAsync(Guid tenantId, CreateServiceClientJobDto dto, CancellationToken ct = default)
     {
+        if (dto.PriceToClientUsd < 0 || dto.TechnicianCostUsd < 0 || dto.DepositAmount < 0)
+            throw new BusinessException("Los montos del service no pueden ser negativos.");
+        if (dto.PriceToClientUsd > 0 && dto.DepositAmount > dto.PriceToClientUsd)
+            throw new BusinessException("La seña no puede superar el precio al cliente.");
+        if (dto.DepositAmount > 0 && !dto.DepositMethod.HasValue)
+            throw new BusinessException("Elegí el método de pago de la seña.");
+
         Guid? technicianId = dto.TechnicianId;
         if (dto.TechnicianId.HasValue)
         {
@@ -1211,7 +1439,16 @@ public class ServiceTechService(AppDbContext db, IEmailService emailService) : I
             else
             {
                 var teamUser = await db.TenantUsers.FirstOrDefaultAsync(u => u.TenantId == tenantId && u.Id == dto.TechnicianId.Value && u.IsActive, ct);
-                if (teamUser is not null)
+                // Reusar la ficha de técnico de este usuario: si no, cada orden creaba un
+                // técnico nuevo y su cuenta corriente quedaba repartida en varias fichas.
+                var existingTech = teamUser is null ? null : await db.Entities.FirstOrDefaultAsync(e =>
+                    e.TenantId == tenantId && e.Type == EntityType.TECHNICIAN && e.IsActive &&
+                    (e.Email == teamUser.Email || e.Name == teamUser.DisplayName), ct);
+                if (existingTech is not null)
+                {
+                    technicianId = existingTech.Id;
+                }
+                else if (teamUser is not null)
                 {
                     var technicianEntity = new Domain.Entities.Entity
                     {
@@ -1252,8 +1489,10 @@ public class ServiceTechService(AppDbContext db, IEmailService emailService) : I
         // sin esto quedaba solo como dato de la orden y nunca se veía en Cajas.
         if (dto.DepositAmount > 0 && dto.DepositMethod.HasValue)
         {
-            var defaultCaja = await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsDefault && c.IsActive, ct)
-                ?? await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsActive, ct);
+            var rate = dto.DepositExchangeRateUsd;
+            if (Money.IsArsMethod(dto.DepositMethod.Value) && rate is not > 1) rate = await tcBlue.GetCurrentRateAsync(ct);
+            var (currency, amount, appliedRate) = Money.FromUsd(dto.DepositMethod.Value, dto.DepositAmount, rate);
+            var defaultCaja = await Money.DefaultCajaAsync(db, tenantId, ct);
             if (defaultCaja != null)
             {
                 db.CashMovements.Add(new Domain.Entities.CashMovement
@@ -1262,9 +1501,9 @@ public class ServiceTechService(AppDbContext db, IEmailService emailService) : I
                     CajaId = defaultCaja.Id,
                     Type = CashMovementType.INCOME,
                     Method = dto.DepositMethod.Value,
-                    Currency = Currency.USD,
-                    Amount = dto.DepositAmount,
-                    ExchangeRateUsd = 1,
+                    Currency = currency,
+                    Amount = amount,
+                    ExchangeRateUsd = appliedRate,
                     AmountUsd = dto.DepositAmount,
                     ReferenceId = job.Id,
                     ReferenceType = "SERVICE_DEPOSIT",
@@ -1282,7 +1521,18 @@ public class ServiceTechService(AppDbContext db, IEmailService emailService) : I
         var job = await db.ServiceClientJobs.Include(j => j.Technician)
             .FirstOrDefaultAsync(j => j.TenantId == tenantId && j.Id == id, ct)
             ?? throw new NotFoundException(nameof(Domain.Entities.ServiceClientJob), id);
+        if (job.Status == ServiceJobStatus.CANCELLED)
+            throw new BusinessException("La orden está anulada.");
+        if (job.Status is ServiceJobStatus.DELIVERED or ServiceJobStatus.CLOSED && dto.Status is not ServiceJobStatus.CLOSED)
+            throw new BusinessException("Una orden entregada no puede volver atrás.");
+        if (dto.Status == ServiceJobStatus.CANCELLED)
+            throw new BusinessException("Para anular la orden usá la opción Anular.");
+        if (dto.Status == ServiceJobStatus.CLOSED && job.Status is not (ServiceJobStatus.DELIVERED or ServiceJobStatus.CLOSED))
+            throw new BusinessException("Solo se puede cerrar una orden ya entregada.");
+
         var wasReady = job.Status == ServiceJobStatus.READY_FOR_DELIVERY;
+        if (dto.Status == ServiceJobStatus.DELIVERED && job.Status != ServiceJobStatus.DELIVERED)
+            await SettleOnDeliveryAsync(tenantId, job, dto.Payments ?? [], ct);
         job.Status = dto.Status;
         await db.SaveChangesAsync(ct);
 
@@ -1294,10 +1544,71 @@ public class ServiceTechService(AppDbContext db, IEmailService emailService) : I
         return Map(job);
     }
 
+    // Al entregar: entra a caja el saldo (precio − seña) y el costo del técnico queda
+    // como deuda en su cuenta corriente. Antes el service solo movía la seña.
+    private async Task SettleOnDeliveryAsync(Guid tenantId, Domain.Entities.ServiceClientJob job, List<PaymentDto> payments, CancellationToken ct)
+    {
+        var depositUsd = job.DepositMethod.HasValue ? job.DepositAmount : 0m;
+        var remainingUsd = Math.Max(0, job.PriceToClientUsd - depositUsd);
+        var paidUsd = payments.Sum(Money.ToUsd);
+        var tolerance = Money.Tolerance(job.PriceToClientUsd);
+        if (Math.Abs(paidUsd - remainingUsd) > tolerance)
+            throw new BusinessException($"Para entregar hay que cobrar el saldo de u$d {remainingUsd:0.00} (cargaste u$d {paidUsd:0.00}).");
+
+        var defaultCaja = await Money.DefaultCajaAsync(db, tenantId, ct);
+        if (defaultCaja != null)
+            foreach (var p in payments)
+                db.CashMovements.Add(new Domain.Entities.CashMovement
+                {
+                    TenantId = tenantId,
+                    CajaId = defaultCaja.Id,
+                    Type = CashMovementType.INCOME,
+                    Method = p.Method,
+                    Currency = p.Currency,
+                    Amount = p.Amount,
+                    ExchangeRateUsd = p.ExchangeRateUsd,
+                    AmountUsd = Money.ToUsd(p),
+                    ReferenceId = job.Id,
+                    ReferenceType = "SERVICE_PAYMENT",
+                    Detail = $"Cobro de servicio técnico — {job.SvCode} {job.RetailClientName}"
+                });
+
+        if (job.TechnicianId.HasValue && job.TechnicianCostUsd > 0)
+            await Money.AdjustBalanceAsync(db, tenantId, job.TechnicianId.Value, -job.TechnicianCostUsd, ct);
+    }
+
     public async Task VoidJobAsync(Guid tenantId, Guid id, CancellationToken ct = default)
     {
         var job = await db.ServiceClientJobs.FirstOrDefaultAsync(j => j.TenantId == tenantId && j.Id == id, ct)
             ?? throw new NotFoundException(nameof(Domain.Entities.ServiceClientJob), id);
+        if (job.Status == ServiceJobStatus.CANCELLED)
+            throw new BusinessException("La orden ya está anulada.");
+
+        // Anular deshace la plata de la orden: seña, cobro del saldo y deuda con el técnico.
+        var movs = await db.CashMovements
+            .Where(m => m.TenantId == tenantId && m.ReferenceId == job.Id &&
+                        (m.ReferenceType == "SERVICE_DEPOSIT" || m.ReferenceType == "SERVICE_PAYMENT"))
+            .ToListAsync(ct);
+        foreach (var mov in movs)
+            db.CashMovements.Add(new Domain.Entities.CashMovement
+            {
+                TenantId = tenantId,
+                CajaId = mov.CajaId,
+                Type = CashMovementType.EXPENSE,
+                Method = mov.Method,
+                Currency = mov.Currency,
+                Amount = mov.Amount,
+                AmountUsd = mov.AmountUsd,
+                ExchangeRateUsd = mov.ExchangeRateUsd,
+                ReferenceId = job.Id,
+                ReferenceType = "SERVICE_VOID",
+                Detail = $"Reversión servicio técnico anulado — {job.SvCode}"
+            });
+
+        if (job.Status is ServiceJobStatus.DELIVERED or ServiceJobStatus.CLOSED &&
+            job.TechnicianId.HasValue && job.TechnicianCostUsd > 0)
+            await Money.AdjustBalanceAsync(db, tenantId, job.TechnicianId.Value, job.TechnicianCostUsd, ct);
+
         job.Status = ServiceJobStatus.CANCELLED;
         await db.SaveChangesAsync(ct);
     }
@@ -1305,7 +1616,9 @@ public class ServiceTechService(AppDbContext db, IEmailService emailService) : I
     private static ServiceClientJobDto Map(Domain.Entities.ServiceClientJob j) => new(
         j.Id, j.SvCode, j.RetailClientName, j.RetailClientPhone, j.RetailClientEmail, j.DeviceModel,
         j.ImeiSerial, j.IssueDescription, j.Technician?.Name, j.PriceToClientUsd,
-        j.TechnicianCostUsd, j.DepositAmount, j.Status, j.LimitDate, j.CreatedAt
+        j.TechnicianCostUsd, j.DepositAmount, j.Status, j.LimitDate, j.CreatedAt,
+        // Lo que falta cobrar al entregar (la seña solo cuenta si entró a caja).
+        Math.Max(0, j.PriceToClientUsd - (j.DepositMethod.HasValue ? j.DepositAmount : 0m))
     );
 }
 
@@ -1344,17 +1657,16 @@ public class CuentasCorrientesService(AppDbContext db) : ICuentasCorrientesServi
 
     public async Task RecordPaymentAsync(Guid tenantId, RecordDebtPaymentDto dto, CancellationToken ct = default)
     {
-        var bal = await db.EntityBalances.FindAsync([dto.EntityId], ct);
-        if (bal == null) throw new NotFoundException(nameof(Domain.Entities.EntityBalance), dto.EntityId);
-        bal.BalanceUsd += dto.AmountUsd;
-        bal.UpdatedAt = DateTime.UtcNow;
+        if (dto.AmountUsd == 0) throw new BusinessException("El monto tiene que ser distinto de 0.");
+        if (dto.Currency == Currency.ARS && dto.ExchangeRateUsd <= 1)
+            throw new BusinessException("Falta el tipo de cambio del pago en pesos.");
+        await Money.AdjustBalanceAsync(db, tenantId, dto.EntityId, dto.AmountUsd, ct);
 
         // La plata que entra/sale por esta pantalla es tan real como la de una venta o
         // compra — sin esto, cobrar/pagar una cuenta corriente actualiza el saldo pero
         // la plata "desaparece": nunca queda un movimiento en Cajas.
         var entity = await db.Entities.FirstOrDefaultAsync(e => e.TenantId == tenantId && e.Id == dto.EntityId, ct);
-        var defaultCaja = await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsDefault && c.IsActive, ct)
-            ?? await db.Cajas.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.IsActive, ct);
+        var defaultCaja = await Money.DefaultCajaAsync(db, tenantId, ct);
         if (defaultCaja != null)
         {
             var amountUsd = Math.Abs(dto.AmountUsd);
@@ -1368,7 +1680,7 @@ public class CuentasCorrientesService(AppDbContext db) : ICuentasCorrientesServi
                 Method = dto.Method,
                 Currency = dto.Currency,
                 Amount = amount,
-                ExchangeRateUsd = dto.ExchangeRateUsd,
+                ExchangeRateUsd = dto.Currency == Currency.USD ? 1 : dto.ExchangeRateUsd,
                 AmountUsd = amountUsd,
                 ReferenceId = dto.EntityId,
                 ReferenceType = "DEBT_PAYMENT",
@@ -1623,6 +1935,7 @@ public class AuthService(AppDbContext db, IConfiguration config) : IAuthService
             IsActive = true,
         };
         db.TenantUsers.Add(user);
+        db.Cajas.Add(Money.NewDefaultCaja(tenant.Id));
 
         await db.SaveChangesAsync(ct);
         return ToDto(user);
