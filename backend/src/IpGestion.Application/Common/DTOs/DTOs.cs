@@ -309,7 +309,8 @@ public record CreateReservationDto(
     decimal AgreedPriceUsd,
     decimal DepositAmountUsd,
     PaymentMethod? DepositMethod,
-    string? Notes
+    string? Notes,
+    decimal? DepositExchangeRateUsd = null
 );
 
 // ─── IMPORTACION ───────────────────────────────────────────
@@ -461,7 +462,8 @@ public record ServiceClientJobDto(
     decimal DepositAmount,
     ServiceJobStatus Status,
     DateOnly? LimitDate,
-    DateTime CreatedAt
+    DateTime CreatedAt,
+    decimal BalanceDueUsd
 );
 
 public record CreateServiceClientJobDto(
@@ -476,10 +478,12 @@ public record CreateServiceClientJobDto(
     decimal TechnicianCostUsd,
     PaymentMethod? DepositMethod,
     decimal DepositAmount,
-    DateOnly? LimitDate
+    DateOnly? LimitDate,
+    decimal? DepositExchangeRateUsd = null
 );
 
-public record UpdateServiceJobStatusDto(ServiceJobStatus Status);
+// Payments: cobro del saldo (precio − seña) al pasar a DELIVERED.
+public record UpdateServiceJobStatusDto(ServiceJobStatus Status, List<PaymentDto>? Payments = null);
 
 // ─── CUENTAS CORRIENTES ────────────────────────────────────
 public record EntityBalanceDto(

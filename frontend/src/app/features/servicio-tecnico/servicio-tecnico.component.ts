@@ -38,7 +38,17 @@ export class ServicioTecnicoComponent implements OnInit {
   loading = signal(true);
   showModal = signal(false);
   submitting = signal(false);
+  error = signal('');
+  tcBlue = signal(0);
   statusFilter = signal('');
+
+  // Entrega: cobro del saldo (precio − seña)
+  deliverJob = signal<ServiceClientJob | null>(null);
+  deliverMethod = signal('USD_CASH');
+  deliverAmount = signal(0);
+  deliverRate = signal(0);
+  delivering = signal(false);
+  deliverError = signal('');
   search = signal('');
 
   technicians = signal<TechnicianOption[]>([]);
@@ -49,6 +59,7 @@ export class ServicioTecnicoComponent implements OnInit {
   form!: FormGroup;
 
   openModal() {
+    this.error.set('');
     this.initForm();
     this.showAddModel.set(false);
     this.showModal.set(true);
@@ -72,6 +83,7 @@ export class ServicioTecnicoComponent implements OnInit {
     this.load();
     this.loadTechnicians();
     this.api.getCatalogModels().subscribe(m => this.models.set(m));
+    this.api.getTcBlue().subscribe(r => this.tcBlue.set(r.rate));
   }
 
   openAddModel() {
@@ -148,19 +160,74 @@ export class ServicioTecnicoComponent implements OnInit {
 
   submit() {
     if (this.form.invalid) { this.form.markAllAsTouched(); return; }
+    const v = this.form.value;
+    const depositMethod = v.depositMethod || null;
+    if (Number(v.depositAmount) > 0 && !depositMethod) {
+      this.error.set('Elegí el método de pago de la seña.');
+      return;
+    }
     this.submitting.set(true);
+    this.error.set('');
     const payload = {
-      ...this.form.value,
-      technicianId: this.form.value.technicianId ? this.form.value.technicianId : null,
+      ...v,
+      technicianId: v.technicianId ? v.technicianId : null,
+      depositMethod,
+      depositAmount: Number(v.depositAmount) || 0,
+      depositExchangeRateUsd: this.isArs(depositMethod) && this.tcBlue() > 1 ? this.tcBlue() : null,
     };
     this.api.createServiceJob(payload).subscribe({
       next: () => { this.showModal.set(false); this.load(); this.submitting.set(false); },
-      error: () => this.submitting.set(false)
+      error: (e) => { this.error.set(this.errorMessage(e)); this.submitting.set(false); }
     });
   }
 
-  updateStatus(id: string, status: ServiceJobStatus) {
-    this.api.updateServiceJobStatus(id, status).subscribe(() => this.load());
+  updateStatus(job: ServiceClientJob, status: ServiceJobStatus) {
+    // Entregar con saldo pendiente: primero se cobra (entra a Cajas).
+    if (status === 'DELIVERED' && job.balanceDueUsd > 0) {
+      this.deliverJob.set(job);
+      this.deliverMethod.set('USD_CASH');
+      this.deliverRate.set(this.tcBlue());
+      this.deliverAmount.set(job.balanceDueUsd);
+      this.deliverError.set('');
+      return;
+    }
+    this.api.updateServiceJobStatus(job.id, status).subscribe({
+      next: () => this.load(),
+      error: (e) => alert(this.errorMessage(e)),
+    });
+  }
+
+  isArs(method: string | null) { return method === 'ARS_CASH' || method === 'ARS_TR' || method === 'MERCADOPAGO'; }
+
+  onDeliverMethodChange(method: string) {
+    const job = this.deliverJob();
+    if (!job) return;
+    this.deliverMethod.set(method);
+    this.deliverAmount.set(this.isArs(method) ? Math.round(job.balanceDueUsd * this.deliverRate()) : job.balanceDueUsd);
+  }
+
+  confirmDeliver() {
+    const job = this.deliverJob();
+    if (!job) return;
+    const method = this.deliverMethod();
+    const ars = this.isArs(method);
+    if (ars && !(this.deliverRate() > 1)) { this.deliverError.set('Cargá el tipo de cambio.'); return; }
+    this.delivering.set(true);
+    this.deliverError.set('');
+    const payments = [{
+      method,
+      currency: ars ? 'ARS' : 'USD',
+      amount: Number(this.deliverAmount()) || 0,
+      exchangeRateUsd: ars ? Number(this.deliverRate()) : 1,
+    }];
+    this.api.updateServiceJobStatus(job.id, 'DELIVERED', payments).subscribe({
+      next: () => { this.delivering.set(false); this.deliverJob.set(null); this.load(); },
+      error: (e) => { this.delivering.set(false); this.deliverError.set(this.errorMessage(e)); },
+    });
+  }
+
+  private errorMessage(e: any): string {
+    return e?.error?.error || e?.error?.title || (e?.status === 0 ? 'No se puede conectar con el servidor.' : 'No se pudo guardar.');
   }
 
   nextStatus(current: ServiceJobStatus): ServiceJobStatus | null {

@@ -309,10 +309,11 @@ export class ApiService {
   updateServiceJobStatus(
     id: string,
     status: ServiceJobStatus,
+    payments?: { method: string; currency: string; amount: number; exchangeRateUsd: number }[],
   ): Observable<ServiceClientJob> {
     return this.http.put<ServiceClientJob>(
       `${this.base}/servicio-tecnico/${id}/status`,
-      { status },
+      { status, payments: payments ?? null },
     );
   }
   voidServiceJob(id: string): Observable<void> {

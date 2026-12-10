@@ -51,6 +51,7 @@
           <td>
             <div><strong>u$d {{ j.priceToClientUsd }}</strong></div>
             <div class="text-small">Técnico: u$d {{ j.technicianCostUsd }}</div>
+            <div class="text-small" *ngIf="j.balanceDueUsd > 0 && j.status !== 'DELIVERED' && j.status !== 'CLOSED' && j.status !== 'CANCELLED'">Saldo: u$d {{ j.balanceDueUsd }}</div>
           </td>
           <td [class.text-red]="isOverdue(j)">{{ j.limitDate ? (j.limitDate | date:'dd/MM') : '—' }}</td>
           <td>
@@ -58,7 +59,7 @@
           </td>
           <td>
             <button class="btn btn--ghost btn--sm" *ngIf="nextStatus(j.status)"
-              (click)="updateStatus(j.id, nextStatus(j.status)!)">
+              (click)="updateStatus(j, nextStatus(j.status)!)">
               → {{ getStatusObj(nextStatus(j.status)!)?.label }}
             </button>
           </td>
@@ -170,7 +171,7 @@
           <input type="number" formControlName="technicianCostUsd" class="form-control" />
         </div>
         <div class="form-group form-group--grow">
-          <label>Seña</label>
+          <label>Seña u$d</label>
           <input type="number" formControlName="depositAmount" class="form-control" />
         </div>
       </div>
@@ -191,8 +192,51 @@
       </div>
     </div>
     <div class="modal__footer">
+      <span class="badge badge--red" *ngIf="error()" style="margin-right:auto">{{ error() }}</span>
       <button class="btn btn--ghost" (click)="dismissModal()">Cancelar</button>
       <button class="btn btn--primary" (click)="submit()" [disabled]="submitting()">Crear SV</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Entregar y cobrar saldo -->
+<div class="modal-overlay" *ngIf="deliverJob() as dj" (click)="deliverJob.set(null)" escapeClose (escapeClose)="deliverJob.set(null)">
+  <div class="modal" (click)="$event.stopPropagation()">
+    <div class="modal__header">
+      <div><h2 class="modal__title">Entregar {{ dj.svCode }}</h2></div>
+      <button class="modal__close" (click)="deliverJob.set(null)">✕</button>
+    </div>
+    <div class="modal__body">
+      <p>Saldo a cobrar: <strong>u$d {{ dj.balanceDueUsd }}</strong>
+        <span class="text-small" *ngIf="dj.depositAmount > 0">(precio u$d {{ dj.priceToClientUsd }} − seña u$d {{ dj.depositAmount }})</span>
+      </p>
+      <div class="form-row">
+        <div class="form-group form-group--grow">
+          <label>Método</label>
+          <select class="form-control" [value]="deliverMethod()" (change)="onDeliverMethodChange($any($event.target).value)">
+            <option value="USD_CASH">Efectivo USD</option>
+            <option value="USDT">USDT</option>
+            <option value="ARS_CASH">Efectivo ARS</option>
+            <option value="ARS_TR">Transferencia ARS</option>
+            <option value="MERCADOPAGO">Mercado Pago</option>
+          </select>
+        </div>
+        <div class="form-group form-group--grow" *ngIf="isArs(deliverMethod())">
+          <label>Tipo de cambio</label>
+          <input type="number" class="form-control" [value]="deliverRate()" (input)="deliverRate.set(+$any($event.target).value)" />
+        </div>
+        <div class="form-group form-group--grow">
+          <label>Monto {{ isArs(deliverMethod()) ? '$' : 'u$d' }}</label>
+          <input type="number" class="form-control" [value]="deliverAmount()" (input)="deliverAmount.set(+$any($event.target).value)" />
+        </div>
+      </div>
+    </div>
+    <div class="modal__footer">
+      <span class="badge badge--red" *ngIf="deliverError()" style="margin-right:auto">{{ deliverError() }}</span>
+      <button class="btn btn--ghost" (click)="deliverJob.set(null)">Cancelar</button>
+      <button class="btn btn--primary" (click)="confirmDeliver()" [disabled]="delivering()">
+        {{ delivering() ? 'Guardando...' : 'Cobrar y entregar' }}
+      </button>
     </div>
   </div>
 </div>

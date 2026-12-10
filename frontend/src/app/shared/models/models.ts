@@ -126,6 +126,7 @@ export interface ServiceClientJob {
   imeiSerial?: string; issueDescription: string; technicianName?: string;
   priceToClientUsd: number; technicianCostUsd: number; depositAmount: number;
   status: ServiceJobStatus; limitDate?: string; createdAt: string;
+  balanceDueUsd: number;
 }
 
 export interface EntityBalance { entityId: string; entityName: string; phone?: string; type: EntityType; balanceUsd: number; }

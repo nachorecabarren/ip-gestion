@@ -163,6 +163,9 @@ public class Sale : TenantEntity
     public string? Notes { get; set; }
     public List<Guid> SoldByUserIds { get; set; } = [];
     public DateTime SaleDate { get; set; } = DateTime.UtcNow;
+    // Lo que quedó sin pagar y se cargó a la cuenta corriente del cliente (EntityBalance).
+    // Anular la venta revierte exactamente este monto.
+    public decimal AccountDebtUsd { get; set; }
 
     public Entity? Entity { get; set; }
     public ICollection<SaleItem> Items { get; set; } = [];
@@ -212,6 +215,9 @@ public class Purchase : TenantEntity
     public PurchaseType Type { get; set; }
     public PurchaseStatus Status { get; set; } = PurchaseStatus.ACTIVE;
     public string? Notes { get; set; }
+    // Lo que quedó sin pagar y se cargó a la cuenta corriente del proveedor.
+    // Anular o editar la compra ajusta exactamente este monto.
+    public decimal AccountDebtUsd { get; set; }
 
     public Entity? Provider { get; set; }
     public ICollection<StockItem> StockItems { get; set; } = [];

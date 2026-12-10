@@ -422,10 +422,14 @@ export class VentasComponent implements OnInit {
     const method = (event.target as HTMLSelectElement).value;
     const isArs =
       method === "ARS_CASH" || method === "ARS_TR" || method === "MERCADOPAGO";
-    this.payments.at(index).patchValue({
-      currency: isArs ? "ARS" : "USD",
-      exchangeRateUsd: isArs ? this.tcBlue() : 1,
-    });
+    const ctrl = this.payments.at(index);
+    const prev = ctrl.value;
+    const rate = isArs ? this.tcBlue() : 1;
+    // Al cambiar de moneda se convierte el monto: si no, u$d 500 pasaban a ser $500.
+    let amount = Number(prev.amount) || 0;
+    if (prev.currency !== "ARS" && isArs) amount = Math.round(amount * rate);
+    else if (prev.currency === "ARS" && !isArs && prev.exchangeRateUsd > 1) amount = Math.round((amount / prev.exchangeRateUsd) * 100) / 100;
+    ctrl.patchValue({ currency: isArs ? "ARS" : "USD", exchangeRateUsd: rate, amount });
   }
 
   updateTotals() {
@@ -456,12 +460,19 @@ export class VentasComponent implements OnInit {
       }
     }
 
-    const normalizedPayments = (raw.payments || []).map((p: any) => ({
-      method: p?.method || 'USD_CASH',
-      currency: p?.currency || 'USD',
-      amount: Number(p?.amount) > 0 ? Number(p.amount) : total,
-      exchangeRateUsd: Number(p?.exchangeRateUsd) > 0 ? Number(p.exchangeRateUsd) : 1,
-    }));
+    // Un pago sin monto solo se completa con el total cuando es el único: con varios,
+    // completar cada uno con el total cobraba la venta dos veces en Cajas.
+    const rawPayments = (raw.payments || []) as any[];
+    const normalizedPayments = rawPayments
+      .map((p: any) => {
+        const currency = p?.currency || 'USD';
+        const rate = Number(p?.exchangeRateUsd) > 0 ? Number(p.exchangeRateUsd) : 1;
+        const amount = Number(p?.amount) > 0
+          ? Number(p.amount)
+          : rawPayments.length === 1 ? (currency === 'ARS' ? Math.round(total * rate) : total) : 0;
+        return { method: p?.method || 'USD_CASH', currency, amount, exchangeRateUsd: currency === 'ARS' ? rate : 1 };
+      })
+      .filter(p => p.amount > 0);
 
     if (normalizedPayments.length === 0) {
       normalizedPayments.push({ method: 'USD_CASH', currency: 'USD', amount: total, exchangeRateUsd: 1 });
@@ -543,7 +554,10 @@ export class VentasComponent implements OnInit {
 
   async voidSale(id: string) {
     if (!await this.confirm.open('¿Anular esta venta? Esta acción no se puede deshacer.')) return;
-    this.api.voidSale(id).subscribe(() => this.loadSales());
+    this.api.voidSale(id).subscribe({
+      next: () => this.loadSales(),
+      error: (e) => alert(e?.error?.error || e?.error?.title || 'No se pudo anular la venta.'),
+    });
   }
 
   getSaleItemImeiList(items: SaleItem[]) {
