@@ -634,7 +634,8 @@ public class SaleService(AppDbContext db, IEmailService emailService) : ISaleSer
         await db.SaveChangesAsync(ct);
         var created = (await GetByIdAsync(tenantId, sale.Id, ct))!;
 
-        if (dto.SendInvoiceEmail && !string.IsNullOrWhiteSpace(dto.InvoiceEmail))
+        // Desde la tienda demo no salen emails (la contraseña es pública); el front lo avisa.
+        if (dto.SendInvoiceEmail && !string.IsNullOrWhiteSpace(dto.InvoiceEmail) && !Domain.DemoTenant.Is(tenantId))
         {
             var saleCode = sale.Id.ToString("N")[..8].ToUpperInvariant();
             var itemLines = created.Items.Select(i =>
@@ -1536,7 +1537,7 @@ public class ServiceTechService(AppDbContext db, IEmailService emailService, ITc
         job.Status = dto.Status;
         await db.SaveChangesAsync(ct);
 
-        if (!wasReady && dto.Status == ServiceJobStatus.READY_FOR_DELIVERY && !string.IsNullOrWhiteSpace(job.RetailClientEmail))
+        if (!wasReady && dto.Status == ServiceJobStatus.READY_FOR_DELIVERY && !string.IsNullOrWhiteSpace(job.RetailClientEmail) && !Domain.DemoTenant.Is(tenantId))
         {
             await emailService.SendServiceReadyAsync(job.RetailClientEmail, job.RetailClientName, job.SvCode, job.DeviceModel, ct);
         }

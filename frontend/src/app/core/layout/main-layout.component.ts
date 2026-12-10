@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { RouterOutlet } from '@angular/router';
 import { SidebarComponent } from './sidebar/sidebar.component';
 import { ThemeService } from '../services/theme.service';
+import { AuthService } from '../services/auth.service';
 
 @Component({
   selector: 'app-main-layout',
@@ -29,6 +30,10 @@ import { ThemeService } from '../services/theme.service';
           <div class="layout__topbar-spacer"></div>
         </header>
 
+        <div class="layout__demo" *ngIf="auth.isDemo()" role="status">
+          <strong>Cuenta demo.</strong> Podés probar todo, pero desde acá no se envían emails: ni comprobantes de venta, ni avisos de equipo listo, ni invitaciones.
+        </div>
+
         <div class="layout__content">
           <router-outlet />
         </div>
@@ -41,6 +46,11 @@ import { ThemeService } from '../services/theme.service';
     .layout__main { flex: 1; min-width: 0; overflow-y: auto; }
     .layout__content { padding: 24px; max-width: 1400px; margin: 0 auto; width: 100%; }
     .layout__backdrop { display: none; }
+    .layout__demo {
+      padding: 10px 24px; font-size: 13px; line-height: 1.4; text-align: center;
+      background: var(--color-amber-bg); color: var(--color-amber-text);
+      border-bottom: 1px solid var(--color-amber-border);
+    }
     .layout__topbar { display: none; }
 
     @media (max-width: 900px) {
@@ -76,6 +86,7 @@ import { ThemeService } from '../services/theme.service';
 })
 export class MainLayoutComponent implements OnInit, OnDestroy {
   readonly theme = inject(ThemeService);
+  readonly auth = inject(AuthService);
   isMobileMenuOpen = signal(false);
   isMobile = signal(false);
 

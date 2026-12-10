@@ -12,10 +12,13 @@
     <form [formGroup]="form" (ngSubmit)="invite()" class="invite-form">
       <input formControlName="email" type="email" class="form-control"
         placeholder="email@empleado.com" />
-      <button type="submit" class="btn btn--primary" [disabled]="inviting()">
+      <button type="submit" class="btn btn--primary" [disabled]="inviting() || auth.isDemo()">
         {{ inviting() ? 'Generando…' : 'Enviar invitación' }}
       </button>
     </form>
+    <div *ngIf="auth.isDemo()" class="text-small" style="margin-top:8px">
+      En la cuenta demo no se pueden enviar invitaciones (no se envían emails).
+    </div>
     <div *ngIf="inviteError()" class="invite-error">{{ inviteError() }}</div>
 
     <!-- Invitación recién enviada -->

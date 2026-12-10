@@ -17,13 +17,14 @@ namespace IpGestion.API;
 /// Uso local:          dotnet run --project src/IpGestion.API -- seed-demo
 ///
 /// Ventas, canje, service y movimientos de caja pasan por los mismos servicios que usa la
-/// app, así stock, caja y cuentas corrientes quedan coherentes entre sí. No envía emails.
+/// app, así stock, caja y cuentas corrientes quedan coherentes entre sí. No envía emails
+/// (desde la tienda demo nunca se envían: ver DemoTenant).
 /// El usuario es OWNER para mostrar todo; invitar, desactivar usuarios y cambiar roles
 /// están bloqueados para esta tienda (ver TenantBaseController.IsDemoTenant).
 /// </summary>
 public static class DemoSeed
 {
-    public static readonly Guid TenantId = Guid.Parse("00000000-0000-0000-0000-00000000de00");
+    public static readonly Guid TenantId = Domain.DemoTenant.Id;
     public const string Email = "demo@ipgestion.ar";
     private const string Password = "Test123!";
 
