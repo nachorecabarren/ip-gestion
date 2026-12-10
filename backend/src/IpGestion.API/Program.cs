@@ -123,6 +123,15 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
+// `dotnet IpGestion.API.dll seed-demo`: recrea la tienda demo y termina, sin levantar el servidor.
+if (args.Contains("seed-demo"))
+{
+    using var demoScope = app.Services.CreateScope();
+    var demoLogger = demoScope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    await DemoSeed.RunAsync(demoScope.ServiceProvider, demoLogger);
+    return;
+}
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();

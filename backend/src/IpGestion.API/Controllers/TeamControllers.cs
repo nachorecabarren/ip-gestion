@@ -20,6 +20,7 @@ public class InvitationsController(IInvitationService svc, IConfiguration config
     public async Task<IActionResult> Create([FromBody] CreateInvitationDto dto, CancellationToken ct)
     {
         if (!IsOwner) return Forbid();
+        if (IsDemoTenant) return DemoBlocked("invitar usuarios");
         var link = await svc.CreateAsync(TenantId, CurrentUserId, dto.Email, FrontendBaseUrl, ct);
         return Ok(link);
     }
@@ -84,6 +85,7 @@ public class UsersController(IUserService svc) : TenantBaseController
     public async Task<IActionResult> Deactivate(Guid id, CancellationToken ct)
     {
         if (!IsOwner) return Forbid();
+        if (IsDemoTenant) return DemoBlocked("desactivar usuarios");
         await svc.DeactivateAsync(TenantId, id, CurrentUserId, ct);
         return NoContent();
     }
@@ -92,6 +94,7 @@ public class UsersController(IUserService svc) : TenantBaseController
     public async Task<IActionResult> UpdateRole(Guid id, [FromBody] UpdateRoleDto dto, CancellationToken ct)
     {
         if (!IsOwner && UserRole != nameof(Domain.Enums.UserRole.ADMIN)) return Forbid();
+        if (IsDemoTenant) return DemoBlocked("cambiar roles");
         await svc.UpdateRoleAsync(TenantId, id, CurrentUserId, UserRole, dto.Role, ct);
         return NoContent();
     }

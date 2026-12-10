@@ -20,6 +20,12 @@ public abstract class TenantBaseController : ControllerBase
     protected bool IsAdmin => UserRole == nameof(Domain.Enums.UserRole.ADMIN);
     protected bool IsOwnerOrAdmin => IsOwner || IsAdmin;
     protected string CurrentUserName => User.FindFirstValue(ClaimTypes.Name) ?? User.FindFirstValue("email") ?? "Usuario";
+
+    // La tienda demo tiene la contraseña pública: lo que manda emails o cambia quién
+    // puede entrar queda bloqueado para que nadie la rompa ni la use para spam.
+    protected bool IsDemoTenant => TenantId == DemoSeed.TenantId;
+    protected IActionResult DemoBlocked(string action) =>
+        BadRequest(new { error = $"En la cuenta demo no se puede {action}." });
 }
 
 // ─── DASHBOARD ─────────────────────────────────────────────
