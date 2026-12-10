@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.Extensions.Configuration;
@@ -9,9 +10,15 @@ namespace IpGestion.Infrastructure.Services;
 // ─── EMAIL SERVICE (Resend) ─────────────────────────────────
 // Best-effort: a failed send is logged but never throws, so invitation
 // creation never breaks because of an email provider issue.
-public class EmailService(IConfiguration config, ILogger<EmailService> logger) : IEmailService
+// Config: Resend:ApiKey (secret), Resend:From (e.g. "iP Gestión <no-reply@tudominio.com.ar>"),
+// Resend:ReplyTo (optional). Without a verified domain in Resend, From falls back to the
+// testing sender, which only delivers to the Resend account owner's inbox.
+public class EmailService(IConfiguration config, IHttpClientFactory httpClientFactory, ILogger<EmailService> logger) : IEmailService
 {
     private const string ResendEndpoint = "https://api.resend.com/emails";
+    private const string TestingFrom = "iP Gestión <onboarding@resend.dev>";
+
+    private static string E(string? value) => WebUtility.HtmlEncode(value ?? "");
 
     public Task SendInvitationAsync(string toEmail, string businessName, string invitationLink, CancellationToken ct = default)
         => SendAsync(toEmail, $"Te invitaron a unirte a {businessName} en iP Gestión",
@@ -36,18 +43,31 @@ public class EmailService(IConfiguration config, ILogger<EmailService> logger) :
 
         try
         {
-            using var client = new HttpClient();
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-
-            var payload = new
+            var from = config["Resend:From"];
+            if (string.IsNullOrWhiteSpace(from))
             {
-                from = "iP Gestión <onboarding@resend.dev>",
-                to = new[] { toEmail },
-                subject,
-                html,
-            };
+                from = TestingFrom;
+                logger.LogWarning("Resend:From no está configurado; se usa el remitente de prueba, que solo entrega a la casilla dueña de la cuenta de Resend.");
+            }
+            var replyTo = config["Resend:ReplyTo"];
 
-            var response = await client.PostAsJsonAsync(ResendEndpoint, payload, ct);
+            var payload = new Dictionary<string, object>
+            {
+                ["from"] = from,
+                ["to"] = new[] { toEmail },
+                ["subject"] = subject,
+                ["html"] = html,
+            };
+            if (!string.IsNullOrWhiteSpace(replyTo)) payload["reply_to"] = replyTo;
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, ResendEndpoint)
+            {
+                Content = JsonContent.Create(payload),
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+
+            var client = httpClientFactory.CreateClient();
+            using var response = await client.SendAsync(request, ct);
             if (!response.IsSuccessStatusCode)
             {
                 var body = await response.Content.ReadAsStringAsync(ct);
@@ -78,13 +98,13 @@ public class EmailService(IConfiguration config, ILogger<EmailService> logger) :
                     <tr>
                       <td style="padding:16px 32px 8px;text-align:center;">
                         <p style="margin:0;font-size:15px;line-height:1.5;color:#0f172a;">
-                          <strong>{businessName}</strong> te invitó a unirte a su equipo en iP Gestión.
+                          <strong>{E(businessName)}</strong> te invitó a unirte a su equipo en iP Gestión.
                         </p>
                       </td>
                     </tr>
                     <tr>
                       <td style="padding:24px 32px;text-align:center;">
-                        <a href="{invitationLink}" style="display:inline-block;background-color:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 28px;border-radius:8px;">
+                        <a href="{E(invitationLink)}" style="display:inline-block;background-color:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 28px;border-radius:8px;">
                           Aceptar invitación
                         </a>
                       </td>
@@ -125,13 +145,13 @@ public class EmailService(IConfiguration config, ILogger<EmailService> logger) :
                     <tr>
                       <td style="padding:16px 32px 8px;text-align:center;">
                         <p style="margin:0;font-size:15px;line-height:1.5;color:#0f172a;">
-                          Hola <strong>{clientName}</strong>, tu equipo{(deviceModel is null ? "" : $" ({deviceModel})")} ya está listo para retirar.
+                          Hola <strong>{E(clientName)}</strong>, tu equipo{(string.IsNullOrWhiteSpace(deviceModel) ? "" : $" ({E(deviceModel)})")} ya está listo para retirar.
                         </p>
                       </td>
                     </tr>
                     <tr>
                       <td style="padding:8px 32px 24px;text-align:center;">
-                        <p style="margin:0;font-size:13px;color:#64748b;">Orden de servicio: <strong>{svCode}</strong></p>
+                        <p style="margin:0;font-size:13px;color:#64748b;">Orden de servicio: <strong>{E(svCode)}</strong></p>
                       </td>
                     </tr>
                     <tr>
@@ -153,7 +173,7 @@ public class EmailService(IConfiguration config, ILogger<EmailService> logger) :
     {
         var rows = string.Join("", itemLines.Select(line => $"""
             <tr>
-              <td style="padding:8px 0;font-size:13px;color:#0f172a;border-bottom:1px solid #f1f5f9;">{line}</td>
+              <td style="padding:8px 0;font-size:13px;color:#0f172a;border-bottom:1px solid #f1f5f9;">{E(line)}</td>
             </tr>
             """));
 
@@ -173,10 +193,10 @@ public class EmailService(IConfiguration config, ILogger<EmailService> logger) :
                     <tr>
                       <td style="padding:16px 32px 0;text-align:center;">
                         <p style="margin:0;font-size:15px;line-height:1.5;color:#0f172a;">
-                          Hola <strong>{clientName}</strong>, gracias por tu compra.
+                          Hola <strong>{E(clientName)}</strong>, gracias por tu compra.
                         </p>
                         <p style="margin:4px 0 0;font-size:12px;color:#64748b;">
-                          Comprobante {saleCode} · {saleDate:dd/MM/yyyy}
+                          Comprobante {E(saleCode)} · {saleDate:dd/MM/yyyy}
                         </p>
                       </td>
                     </tr>
@@ -194,7 +214,7 @@ public class EmailService(IConfiguration config, ILogger<EmailService> logger) :
                     </tr>
                     <tr>
                       <td style="padding:8px 32px 0;text-align:right;">
-                        <p style="margin:0;font-size:12px;color:#64748b;">{paymentsSummary}</p>
+                        <p style="margin:0;font-size:12px;color:#64748b;">{E(paymentsSummary)}</p>
                       </td>
                     </tr>
                     <tr>
